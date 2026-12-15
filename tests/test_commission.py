@@ -45,17 +45,20 @@ def test_multiple_batches_and_cache(tmp_path):
     model = LocalModel()
     judge = Judge(model)
     queue = Commission()
-    key, = queue.schedule([item("Проверка", 6)], judge, tmp_path)
+    key, = queue.prepare([item("Проверка", 6)], judge, tmp_path)
+    queue.enqueue(key)
     result = wait_for_queue(queue)["states"][key]["result"]
     assert len(model.calls) == 3 and len(model.calls[-1]["comparisons"]) == 6
     assert result["summary"] == "Итог по всем аналогам"
     assert len(result["decisions"]) == 6 and result["uniqueness"] == 0.05
     restarted = Commission()
-    restarted.schedule([item("Проверка", 6)], judge, tmp_path)
+    restarted.prepare([item("Проверка", 6)], judge, tmp_path)
     assert restarted.snapshot()["done"] == 1 and len(model.calls) == 3
     changed = item("Проверка", 6)
     changed["candidates"][0]["texts"]["result"] = "Новый результат"
-    restarted.schedule([changed], judge, tmp_path)
+    changed_key, = restarted.prepare([changed], judge, tmp_path)
+    assert restarted.snapshot()["states"][changed_key]["status"] == "idle"
+    restarted.enqueue(changed_key)
     assert wait_for_queue(restarted)["done"] == 1 and len(model.calls) == 6
 
 
@@ -64,10 +67,11 @@ def test_partial_response_and_retry(tmp_path, monkeypatch):
     queue = Commission()
     with monkeypatch.context() as patch:
         patch.setattr(model, "json", lambda *args, **kwargs: {"summary": "Вывод", "items": []})
-        key, = queue.schedule([item("Тест")], Judge(model), tmp_path)
+        key, = queue.prepare([item("Тест")], Judge(model), tmp_path)
+        queue.enqueue(key)
         assert wait_for_queue(queue)["errors"] == 1
         assert not list(tmp_path.glob("*.json"))
-    queue.retry(key)
+    queue.enqueue(key)
     assert wait_for_queue(queue)["done"] == 1
 
 
@@ -75,13 +79,16 @@ def test_manual_priority_and_rebuild(tmp_path):
     model = LocalModel()
     queue = Commission()
     with queue.manual():
-        queue.schedule([item("Старая заявка")], Judge(model), tmp_path)
-        keys = queue.schedule([item("Первая"), item("Вторая"), item("Срочная")], Judge(model), tmp_path)
-        queue.retry(keys[2])
+        old, = queue.prepare([item("Старая заявка")], Judge(model), tmp_path)
+        queue.enqueue(old)
+        keys = queue.prepare([item("Первая"), item("Вторая"), item("Вторая")], Judge(model), tmp_path)
+        assert not queue.snapshot()["active"]
+        queue.enqueue(keys[2])
+        queue.enqueue(keys[2])
         assert not model.calls
-    assert wait_for_queue(queue)["done"] == 3
-    order = [call["query"]["name"] for call in model.calls]
-    assert "Старая заявка" not in order and order.index("Срочная") < order.index("Вторая")
+    snapshot = wait_for_queue(queue)
+    assert [snapshot["states"][key]["status"] for key in keys] == ["idle", "idle", "done"]
+    assert [call["query"]["name"] for call in model.calls] == ["Вторая"]
 
 
 def test_review_api_startup_and_external_endpoint(tmp_path, monkeypatch):
@@ -94,10 +101,15 @@ def test_review_api_startup_and_external_endpoint(tmp_path, monkeypatch):
     monkeypatch.setenv("PPU_INDEX", str(tmp_path / "index"))
     monkeypatch.setenv("LLM_BASE_URL", model.base_url)
     with TestClient(web.app) as client:
-        assert wait_for_queue(queue)["done"] == 1
+        assert not queue.snapshot()["active"]
         row, = client.get("/api/review").json()
         key = row["review_key"]
         status = client.get("/api/review/status").json()
+        assert status["states"][key]["status"] == "idle"
+        assert not model.calls
+        assert client.post("/api/review/retry").status_code == 404
+        assert client.post(f"/api/review/{key}/judge").is_success
+        status = wait_for_queue(queue)
         assert status["states"][key]["result"]["verdict"] == "repeat"
         assert client.post(f"/api/review/{key}/judge").is_success
         assert wait_for_queue(queue)["done"] == 1

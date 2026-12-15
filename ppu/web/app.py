@@ -99,7 +99,7 @@ def judge() -> Judge | None:
 async def lifespan(app):
     scheduler = asyncio.create_task(_daily_refresh()) if db.configured() else None
     try:
-        await run_in_threadpool(_resume_commission)
+        await run_in_threadpool(_load_commission)
         yield
     finally:
         if scheduler is not None:
@@ -235,33 +235,33 @@ def _local_judge():
     return judge() if ep.configured and is_local(ep.base_url) else None
 
 
-def _schedule_review():
+def _prepare_review():
     index, _ = engine()
     items = prepare_review(index)["items"]
     local = _local_judge()
     if not local:
         return items
     directory = _index_dir().with_name(_index_dir().name + ".commission")
-    keys = commission.schedule(items, local, directory)
+    keys = commission.prepare(items, local, directory)
     return [dict(item, review_key=key) for item, key in zip(items, keys)]
 
 
-def _resume_commission():
+def _load_commission():
     if not _local_judge():
         return
     try:
         with _review_lock:
-            _schedule_review()
+            _prepare_review()
     except NoIndex:
         pass
     except Exception as exc:
-        print(f"Не удалось запустить проверку комиссии: {exc}", file=sys.stderr)
+        print(f"Не удалось загрузить заключения для комиссии: {exc}", file=sys.stderr)
 
 
 @app.get("/api/review")
 def review():
     with _review_lock:
-        return _schedule_review()
+        return _prepare_review()
 
 
 @app.get("/api/review/status")
@@ -269,17 +269,10 @@ def review_status(since: int | None = None, progress_only: bool = False):
     return commission.snapshot(since, progress_only=progress_only)
 
 
-@app.post("/api/review/retry", dependencies=ADMIN)
-def review_retry():
-    _resume_commission()
-    commission.retry()
-    return commission.snapshot(progress_only=True)
-
-
 @app.post("/api/review/{key}/judge")
 def review_judge(key: str):
     try:
-        commission.retry(key)
+        commission.enqueue(key)
     except KeyError:
         raise HTTPException(status_code=404, detail="Заявка недоступна. Обновите страницу.")
     return {"ok": True}
@@ -471,7 +464,7 @@ def _reload():
         commission.reset()
         engine.cache_clear()
         _records_by_id.cache_clear()
-    _resume_commission()
+    _load_commission()
 
 
 def _start(path: Path, source: str):
@@ -670,7 +663,7 @@ def calib_apply():
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
     calibrate.save_calibration(fitted)
-    _resume_commission()
+    _load_commission()
     return {"report": text, "source": fitted.source}
 
 
@@ -678,7 +671,7 @@ def calib_apply():
 def calib_reset():
     """Вернуть пороги по умолчанию (с синтетики). Разметка не удаляется."""
     thresholds_path().unlink(missing_ok=True)
-    _resume_commission()
+    _load_commission()
     return {"source": active_calibration().source}
 
 

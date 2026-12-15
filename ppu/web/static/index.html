@@ -167,7 +167,8 @@ button.small { padding: 5px 12px; font-size: 13px; }
 .conclusion { border-bottom: 1px solid var(--line); padding: 14px 20px; }
 .conclusion p { margin: 4px 0; }
 .conclusion h3 { font-size: 16px; margin: 0 0 8px; }
-.conclusion button { margin-top: 8px; }
+button.judge { display: block; margin-top: 6px; padding: 9px 10px; font-size: 14px; min-height: 40px; }
+button.judge:hover, button.judge:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 #judge-progress { margin-top: 8px; }
 #tools { display:flex; flex-wrap:wrap; gap:12px; margin:18px 0; justify-content:space-between; }
 #lookup { max-width:420px; background:var(--panel); }
@@ -240,7 +241,8 @@ button.small { padding: 5px 12px; font-size: 13px; }
     <select id="llm-filter" aria-label="Статус проверки LLM" hidden>
       <option value="all">Все проверки LLM</option>
       <option value="done">Проверено LLM</option>
-      <option value="waiting">Ожидают проверки</option>
+      <option value="idle">Без проверки LLM</option>
+      <option value="waiting">В очереди и в работе</option>
       <option value="different">Оценки расходятся</option>
       <option value="error">Ошибки проверки</option>
     </select>
@@ -497,21 +499,25 @@ const differs = r => stateOf(r).result && stateOf(r).result.verdict !== r.verdic
 function judgeLine(r) {
   const {status, result} = stateOf(r);
   if (result) return `<div class="judge-line v-${result.verdict}">LLM: ${labels[result.verdict]} · ${Math.round(result.uniqueness * 100)}%</div>`;
-  const caption = {running:"Проверяется", queued:"В очереди", error:"Ошибка", empty:"Нет аналогов"};
+  if (status === "idle" || status === "error") {
+    const action = status === "idle" ? "Проверить LLM" : "Повторить LLM";
+    return `${status === "error" ? '<div class="sub">Ошибка проверки</div>' : ""}<button type="button" class="judge" data-judge="${esc(r.review_key)}"
+      aria-label="${action}: ${esc(r.name)}">${action}</button>`;
+  }
+  const caption = {running:"Проверяется", queued:"В очереди", empty:"Нет аналогов"};
   return status ? `<div class="sub">LLM: ${caption[status]}</div>` : "";
 }
 
 function conclusion(r) {
   const {status, result} = stateOf(r);
-  if (!status || status === "empty") return "";
-  const action = {queued:"Проверить первым", error:"Повторить проверку", done:"Проверить заново"};
+  if (!result && status !== "error") return "";
   return `<div class="conclusion">
     ${result ? `<h3>Заключение LLM${differs(r) ? " · оценки расходятся" : ""}</h3>
       <p>Векторы: ${labels[r.verdict]} · ${Math.round(r.uniqueness * 100)}% уникальности</p>
       <p>LLM: ${labels[result.verdict]} · ${Math.round(result.uniqueness * 100)}% уникальности</p>
       <p>${esc(result.summary)}</p>${result.uncertain ? "<p>По части аналогов недостаточно данных.</p>" : ""}`
-      : status === "error" ? esc(stateOf(r).message) : judgeLine(r)}
-    ${action[status] ? `<button class="ghost small" data-judge="${esc(r.review_key)}">${action[status]}</button>` : ""}
+      : esc(stateOf(r).message)}
+    ${result ? `<button type="button" class="judge" data-judge="${esc(r.review_key)}">Проверить LLM заново</button>` : ""}
   </div>`;
 }
 
@@ -553,6 +559,7 @@ async function pollJudges() {
 $("#queue").addEventListener("click", async event => {
   const btn = event.target.closest("[data-judge]");
   if (!btn) return;
+  event.preventDefault();
   btn.disabled = true;
   try {
     await post("/api/review/" + btn.dataset.judge + "/judge", {});
@@ -636,7 +643,7 @@ async function loadQueue() {
       $("#llm-filter").hidden = false;
       pollJudges();
     } else {
-      $("#judge-progress").textContent = "Для автоматической проверки нужна локальная LLM.";
+      $("#judge-progress").textContent = "Для проверки по кнопке нужна локальная LLM.";
     }
     const groups = {all: "Все", repeat: "Возможные повторы",
                     alternative: "Другие решения", similar: "Похожие", unique: "Без совпадений", uncertain: "Спорные"};

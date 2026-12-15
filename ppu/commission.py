@@ -4,7 +4,7 @@ import json
 import logging
 import secrets
 import threading
-from collections import deque
+from collections import Counter, deque
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -122,20 +122,22 @@ class Commission:
             self.revision += 1
             self.lock.notify_all()
 
-    def schedule(self, items, judge: Judge, directory: Path):
+    def prepare(self, items, judge: Judge, directory: Path):
         with self.lock:
             if self.source is items:
                 return self.keys
             self.reset()
             self.directory = directory
             self.judge = judge
-            priority = []
+            occurrences = Counter()
             for item in items:
                 data = payload(item)
                 key = fingerprint(data, judge)
+                # Даже у полностью одинаковых заявок кнопки независимы.
+                occurrences[key] += 1
+                if occurrences[key] > 1:
+                    key = f"{key}-{occurrences[key]}"
                 self.keys.append(key)
-                if key in self.states:
-                    continue
                 if not data["candidates"]:
                     self.states[key] = {"status": "empty"}
                     continue
@@ -144,34 +146,21 @@ class Commission:
                 try:
                     result = json.loads(path.read_text(encoding="utf-8"))
                 except (OSError, ValueError):
-                    self.states[key] = {"status": "queued"}
-                    if item.get("uncertain") or item.get("verdict") == "repeat":
-                        priority.append(key)
-                    else:
-                        self.pending.append(key)
+                    self.states[key] = {"status": "idle"}
                 else:
                     self.states[key] = {"status": "done", "result": result}
-            self.pending.extendleft(reversed(priority))
             self.source = items
-            self._start()
             return self.keys
 
-    def retry(self, key=None):
+    def enqueue(self, key: str):
         with self.lock:
-            if key is not None and key not in self.inputs:
+            if key not in self.inputs:
                 raise KeyError(key)
-            for k in ([key] if key else self.inputs):
-                status = self.states[k]["status"]
-                if status == "running" or (key is None and status != "error"):
-                    continue
-                if status == "queued":
-                    self.pending.remove(k)
-                if key is not None:
-                    self.pending.appendleft(k)
-                else:
-                    self.pending.append(k)
-                self.states[k] = {"status": "queued"}
-                self.revision += 1
+            if self.states[key]["status"] in ("running", "queued"):
+                return
+            self.pending.append(key)
+            self.states[key] = {"status": "queued"}
+            self.revision += 1
             self._start()
 
     def snapshot(self, since=None, *, progress_only=False):

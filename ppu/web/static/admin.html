@@ -117,7 +117,6 @@ pre { white-space: pre-wrap; font-size: 12px; background: var(--bg); border: 1px
   <section class="panel">
     <h2>Проверка ППУ на рассмотрении</h2>
     <div id="commission-status" role="status"></div>
-    <button type="button" class="ghost" id="commission-retry" hidden>Повторить проверки с ошибками</button>
   </section>
 
   <section class="panel">
@@ -228,21 +227,11 @@ async function commissionStatus() {
     $("#commission-status").textContent = p.total
       ? `Проверено LLM: ${p.done} из ${p.total}. Ошибок: ${p.errors}. Без аналогов: ${p.empty}.`
       : "Нет заявок для локальной проверки LLM.";
-    $("#commission-retry").hidden = !p.errors;
     if (p.active) commissionTimer = setTimeout(commissionStatus, 5000);
   } catch (e) {
     $("#commission-status").textContent = plain(e.message);
   }
 }
-$("#commission-retry").onclick = async () => {
-  try {
-    await api("/api/review/retry", {method: "POST"});
-    commissionStatus();
-  } catch (e) {
-    $("#commission-status").textContent = plain(e.message);
-  }
-};
-
 async function loadInfo() {
   commissionStatus();
   try {
