@@ -3,7 +3,7 @@ import time
 
 from fastapi.testclient import TestClient
 
-from ppu.commission import Commission
+from ppu.commission import Commission, evaluate, payload
 from ppu.index import build_index
 from ppu.judge import Judge
 from ppu.web import app as web
@@ -22,7 +22,7 @@ class LocalModel:
         body = json.loads(user)
         self.calls.append(body)
         if "comparisons" in body:
-            return {"summary": "Итог по всем аналогам"}
+            return {"summary": "Решающим аналогом стало [П5]."}
         return {"summary": "Сравнение", "items": [
             {"id": c["id"], "v": "dup", "why": "Одинаковое решение"}
             for c in body["candidates"]]}
@@ -30,7 +30,7 @@ class LocalModel:
 
 def item(name, count=1):
     return {"name": name, "texts": {}, "candidates": [
-        {"id": str(i), "name": str(i), "texts": {}} for i in range(count)]}
+        {"id": f"sql:{i}", "reg_no": 500 + i, "name": str(i), "texts": {}} for i in range(count)]}
 
 
 def wait_for_queue(queue):
@@ -49,7 +49,12 @@ def test_multiple_batches_and_cache(tmp_path):
     queue.enqueue(key)
     result = wait_for_queue(queue)["states"][key]["result"]
     assert len(model.calls) == 3 and len(model.calls[-1]["comparisons"]) == 6
-    assert result["summary"] == "Итог по всем аналогам"
+    assert result["summary"] == "Решающим аналогом стало ППУ № 504."
+    assert "sql:" not in json.dumps(model.calls)
+    comparison = model.calls[-1]["comparisons"][4]
+    assert comparison["оценка"] == "повтор"
+    assert not {"code", "relation"} & comparison.keys()
+    assert result["decisions"]["sql:4"]["code"] == "dup"
     assert len(result["decisions"]) == 6 and result["uniqueness"] == 0.05
     restarted = Commission()
     restarted.prepare([item("Проверка", 6)], judge, tmp_path)
@@ -119,3 +124,29 @@ def test_review_api_startup_and_external_endpoint(tmp_path, monkeypatch):
         assert "review_key" not in client.get("/api/review").json()[0]
         assert client.get("/api/review/status").json()["total"] == 0
         assert len(model.calls) == 2
+
+
+def test_russian_references_with_duplicate_and_missing_numbers():
+    proposal = item("Проверка", 3)
+    first, second, third = proposal["candidates"]
+    first.update(reg_no=42, name="Станок")
+    second.update(reg_no=42, name="Подставка")
+    third.update(reg_no=None, name="Стул")
+
+    def request(system, body):
+        return {"summary": "[П2] - repeat. [П3] - alternative.", "items": [
+            {"id": "[П3]", "v": "другое решение", "why": "Другой способ"},
+            {"id": "[П2]", "v": "повтор", "why": "У [П2] то же решение"},
+            {"id": "[П1]", "v": "похоже", "why": "Только тема совпадает"}]}
+
+    result = evaluate(payload(proposal), request)
+    assert result["summary"] == ('ППУ № 42 «Подставка» - повтор. '
+                                 'ППУ без рег. номера «Стул» - другое решение.')
+    assert result["decisions"]["sql:1"]["why"] == "У ППУ № 42 «Подставка» то же решение"
+
+
+def test_unverified_reference_uses_real_number():
+    for bad in ("Совпадает с ППУ № 999", "Похож на [П99]", "Duplicate of sql:0", "Same solution as [П1]", "[П1] - duplicate of the proposal"):
+        result = evaluate(payload(item("Тест")), lambda *_: {
+            "summary": bad, "items": [{"id": "[П1]", "v": "повтор", "why": "Одинаковое решение."}]})
+        assert result["summary"] == "ППУ № 500 - повтор. Одинаковое решение."
