@@ -13,7 +13,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .index import VIEWS, EmbedFn, Index, load_index, view_texts
+from .index import SOLUTION_FIELDS, VIEWS, EmbedFn, Index, load_index, view_texts
 from .lexical import lemmas
 from .normalize import normalize_record
 
@@ -28,9 +28,9 @@ RRF_K = 5
 PLACE_KEYS = ("workshops", "sites", "places")
 
 
-def make_query(name: str, before: str = "", after: str = "", proposal: str = "") -> dict:
+def make_query(name: str, before: str = "", after: str = "", proposal: str = "", result: str = "") -> dict:
     return normalize_record({"id": "new", "name": name, "before": before,
-                             "after": after, "proposal": proposal, "result": None})
+                             "after": after, "proposal": proposal, "result": result})
 
 
 def _ranks(scores: np.ndarray, valid: np.ndarray) -> np.ndarray:
@@ -52,9 +52,14 @@ def dense_scores(index: Index, q_vecs: dict[str, np.ndarray]):
     # представление, которого нет ни у одной записи базы, пропускаем
     views = [v for v in q_vecs if index.vectors[v].shape[1]]
     cos = {v: np.where(index.masks[v], index.vectors[v] @ q_vecs[v], np.nan) for v in views}
+    # Сохраняем вес решения и пороги калибровки. Учитываем только общие заполненные поля.
+    parts = [cos.pop(f) for f in SOLUTION_FIELDS if f in cos]
+    if parts:
+        count = np.sum(np.isfinite(parts), axis=0)
+        cos["solution"] = np.nansum(parts, axis=0) / np.where(count, count, np.nan)
     num, den = np.zeros(n), np.zeros(n)
-    for v in views:
-        m = index.masks[v]
+    for v in cos:
+        m = np.isfinite(cos[v])
         num[m] += WEIGHTS[v] * cos[v][m]
         den[m] += WEIGHTS[v]
     has_dense = den > 0
@@ -71,12 +76,18 @@ def place_relation(q_ent: dict, r_ent: dict) -> str:
     return "same" if q & r else "other"
 
 
-def search(index: Index, query: dict, embed: EmbedFn, top_k: int | None = 20,
-           exclude_ids: tuple[str, ...] = ()) -> list[dict]:
+def search(index: Index, query: dict, embed: EmbedFn | None, top_k: int | None = 20,
+           exclude_ids: tuple[str, ...] = (), query_index: int | None = None,
+           include_dense_from: float | None = None) -> list[dict]:
     """Кандидаты по общему рейтингу (RRF), лучшие первыми; top_k=None - все записи с рейтингом > 0."""
-    q_texts = view_texts(query)
-    q_views = [v for v in VIEWS if q_texts[v]]
-    q_vecs = dict(zip(q_views, embed([q_texts[v] for v in q_views])))
+    q_texts = view_texts(query, legacy=not index.meta.get("field_vectors"))
+    if query_index is not None:
+        i = query_index
+        q_vecs = {v: index.vectors[v][i] for v in VIEWS if index.masks[v][i]}
+    else:
+        assert embed is not None
+        q_views = [v for v in VIEWS if q_texts.get(v)]
+        q_vecs = dict(zip(q_views, embed([q_texts[v] for v in q_views])))
     dense, cos, has_dense = dense_scores(index, q_vecs)
     bm25 = index.bm25.scores(lemmas(q_texts["full"]))
 
@@ -86,12 +97,20 @@ def search(index: Index, query: dict, embed: EmbedFn, top_k: int | None = 20,
     rrf = 1 / (RRF_K + dense_rank) + 1 / (RRF_K + bm25_rank)
 
     results = []
-    for i in np.argsort(-rrf, kind="stable")[:top_k]:
+    order = np.argsort(-rrf, kind="stable")
+    if include_dense_from is not None and top_k is not None:
+        # В пакетной проверке сохраняем все потенциальные совпадения даже за пределами топа RRF.
+        keep = dense >= include_dense_from
+        keep[order[:top_k]] = True
+        order = order[keep[order]]
+    else:
+        order = order[:top_k]
+    for i in order:
         if not allowed[i] or rrf[i] == 0:
             continue
         r = index.records[i]
         results.append({
-            "id": r["id"],
+            "id": r["id"], "reg_no": r.get("reg_no", r["id"]),
             "name": r.get("name"),
             "status": r.get("status"),
             "effect": r.get("effect"),

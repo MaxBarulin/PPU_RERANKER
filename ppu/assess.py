@@ -172,16 +172,21 @@ def _apply_judge(res: dict, query: dict, judge, by_id: dict) -> None:
     res["judged_by"] = "llm"
 
 
-def assess(index: Index, query: dict, embed: EmbedFn, top_k: int | None = 20,
+def assess(index: Index, query: dict, embed: EmbedFn | None, top_k: int | None = 20,
            exclude_ids: tuple[str, ...] = (), judge=None, force_judge: bool = False,
-           cal: Calibration | None = None) -> dict:
+           cal: Calibration | None = None, query_index: int | None = None) -> dict:
     """Вердикт по векторам; спорный (или force_judge) - уточняется judge, если он передан.
 
     cal - пороги; по умолчанию data/thresholds.json (если есть) или синтетика.
     top_k=None - весь реестр: в «Показать ещё» попадает всё найденное, а не первые top_k.
     """
     cal = cal or active_calibration()
-    cands = search(index, query, embed, top_k=top_k, exclude_ids=exclude_ids)
+    cutoff = None
+    if query_index is not None:
+        cutoff = min(FLOOR, cal.alt_dense_min, cal.with_text.similar - NEAR_MISS,
+                     cal.name_only.similar - NEAR_MISS)
+    cands = search(index, query, embed, top_k=top_k, exclude_ids=exclude_ids,
+                   query_index=query_index, include_dense_from=cutoff)
     by_id = {r["id"]: r for r in index.records}
 
     for c in cands:

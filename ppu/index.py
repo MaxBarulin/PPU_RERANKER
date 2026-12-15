@@ -6,12 +6,13 @@
     name     - название;
     full     - название + проблема + решение (у записей «только название» = name);
     problem  - «До улучшения»;
-    solution - «После улучшения» + «Предложения».
+    after, proposal, result - «После улучшения», «Предложения», «Результат» отдельно.
 Одна проблема с другим решением - альтернатива, а не дубль, поэтому
 проблему и решение сравниваем отдельно.
 """
 import argparse
 import json
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -21,18 +22,23 @@ import numpy as np
 
 from .lexical import BM25, lemmas
 
-VIEWS = ("name", "full", "problem", "solution")
+SOLUTION_FIELDS = ("after", "proposal", "result")
+VIEWS = ("name", "full", "problem", *SOLUTION_FIELDS, "solution")  # solution для старых индексов
 EmbedFn = Callable[[list[str]], np.ndarray]
 
 
-def view_texts(rec: dict) -> dict[str, str]:
+def view_texts(rec: dict, legacy: bool = False) -> dict[str, str]:
     name = rec["name_norm"]
     problem = rec["before_norm"]
-    solution = " ".join(t for t in (rec["after_norm"], rec["proposal_norm"]) if t)
+    fields = {f: rec.get(f + "_norm") or "" for f in SOLUTION_FIELDS}
+    if legacy:
+        fields["result"] = ""
+    solution = " ".join(t for t in fields.values() if t)
     full = "\n".join([name]
                      + ([f"Проблема: {problem}"] if problem else [])
                      + ([f"Решение: {solution}"] if solution else []))
-    return {"name": name, "full": full, "problem": problem, "solution": solution}
+    return {"name": name, "full": full.strip(), "problem": problem,
+            "solution": solution if legacy else "", **({} if legacy else fields)}
 
 
 @dataclass
@@ -42,6 +48,15 @@ class Index:
     masks: dict[str, np.ndarray]    # представление -> есть ли текст у записи
     bm25: BM25
     meta: dict
+    review: dict | None = None
+
+    def __post_init__(self):
+        # Старые выгрузки и Excel могут содержать одинаковые регистрационные номера.
+        counts = Counter(r["id"] for r in self.records)
+        for i, r in enumerate(self.records):
+            if counts[r["id"]] > 1:
+                r.setdefault("reg_no", r["id"])
+                r["id"] = f"row:{i}:{r['id']}"
 
     def __len__(self):
         return len(self.records)
@@ -65,7 +80,7 @@ def build_index(records: list[dict], embed: EmbedFn, model: str = "") -> Index:
             full = np.zeros((len(records), 0), dtype=np.float32)
         vectors[view], masks[view] = full, mask
 
-    meta = {"model": model, "count": len(records), "built": datetime.now().isoformat(timespec="seconds")}
+    meta = {"field_vectors": True, "model": model, "count": len(records), "built": datetime.now().isoformat(timespec="seconds")}
     return Index(records, vectors, masks, BM25([r["lemmas"] for r in records]), meta)
 
 
@@ -75,6 +90,7 @@ def save_index(index: Index, out_dir: str | Path):
     with (out / "records.jsonl").open("w", encoding="utf-8") as f:
         for r in index.records:
             f.write(json.dumps(r, ensure_ascii=False, default=str) + "\n")
+    (out / "review.json").write_text(json.dumps(index.review, ensure_ascii=False), encoding="utf-8")
     np.savez(out / "vectors.npz",
              **{v: index.vectors[v] for v in VIEWS},
              **{f"{v}_mask": index.masks[v] for v in VIEWS})
@@ -87,10 +103,19 @@ def load_index(index_dir: str | Path) -> Index:
         records = [json.loads(line) for line in f]
     # файл закрываем сразу: иначе на Windows папку индекса нельзя заменить при пересборке
     with np.load(src / "vectors.npz") as data:
-        vectors = {v: data[v] for v in VIEWS}
-        masks = {v: data[f"{v}_mask"] for v in VIEWS}
+        vectors, masks = {}, {}
+        for v in VIEWS:
+            if v in data.files:
+                vectors[v], masks[v] = data[v], data[f"{v}_mask"]
+            elif v in SOLUTION_FIELDS:
+                vectors[v] = np.zeros((len(records), 0), dtype=np.float32)
+                masks[v] = np.zeros(len(records), dtype=bool)
+            else:
+                raise ValueError(f"В индексе отсутствуют векторы {v}")
     meta = json.loads((src / "meta.json").read_text(encoding="utf-8"))
-    return Index(records, vectors, masks, BM25([r["lemmas"] for r in records]), meta)
+    review_path = src / "review.json"
+    review = json.loads(review_path.read_text(encoding="utf-8")) if review_path.exists() else None
+    return Index(records, vectors, masks, BM25([r["lemmas"] for r in records]), meta, review)
 
 
 def main():
@@ -109,6 +134,8 @@ def main():
     endpoint = config.embeddings()
     embedder = Embedder(endpoint, cache_path=args.cache, batch_size=args.batch)
     index = build_index(records, lambda texts: embedder(texts, progress=True), endpoint.model)
+    from .review import prepare_review
+    prepare_review(index)
     save_index(index, args.out)
     dims = {v: index.vectors[v].shape[1] for v in VIEWS}
     filled = {v: int(index.masks[v].sum()) for v in VIEWS}

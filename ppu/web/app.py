@@ -27,6 +27,7 @@ from ..judge import Judge
 from ..lexical import lemmas
 from ..llm import LLM, CancelToken, LLMCancelled, LLMError, is_local
 from ..search import make_query
+from ..review import prepare_review
 from . import proxy
 
 STATIC = Path(__file__).parent / "static"
@@ -37,6 +38,7 @@ class PPU(BaseModel):
     before: str = Field("", max_length=10000)
     after: str = Field("", max_length=10000)
     proposal: str = Field("", max_length=10000)
+    result: str = Field("", max_length=10000)
 
 
 class NoIndex(Exception):
@@ -207,9 +209,19 @@ def info():
             "llm_local": is_local(ep.base_url) if ep.configured else None}
 
 
+_review_lock = threading.Lock()
+
+
+@app.get("/api/review")
+def review():
+    index, _ = engine()
+    with _review_lock:
+        return prepare_review(index)["items"]
+
+
 def _assess(ppu: PPU, with_llm: bool, token: CancelToken) -> dict:
     index, embedder = engine()
-    query = make_query(ppu.name, ppu.before, ppu.after, ppu.proposal)
+    query = make_query(ppu.name, ppu.before, ppu.after, ppu.proposal, ppu.result)
     j = judge() if with_llm else None
     # весь реестр: под «Показать ещё» - всё найденное (общие слова или близость > 0),
     # по общему рейтингу поиска
@@ -287,11 +299,11 @@ def _records_by_id() -> dict:
 
 
 def _record_view(rec: dict) -> dict:
-    return {"id": rec["id"], "name": rec.get("name_clean") or rec.get("name"),
+    return {"id": rec["id"], "reg_no": rec.get("reg_no", rec["id"]), "name": rec.get("name_clean") or rec.get("name"),
             "status": rec.get("status"), "date_submitted": rec.get("date_submitted"),
             "effect": rec.get("effect"), "entities": rec.get("entities", {}),
             "completeness": rec.get("completeness"),
-            **{f: rec.get(f"{f}_clean", "") for f in ("before", "after", "proposal")}}
+            **{f: rec.get(f"{f}_clean", "") for f in ("before", "after", "proposal", "result")}}
 
 
 WORD_LIST_MAX = 200

@@ -123,7 +123,7 @@ def completeness(rec: dict) -> str:
     filled = sum(bool(rec[f"{f}_clean"]) for f in BODY_FIELDS)
     if filled == len(BODY_FIELDS):
         return "full"
-    return "partial" if filled else "name_only"
+    return "partial" if filled or rec.get("result_clean") else "name_only"
 
 
 def normalize_record(rec: dict) -> dict:

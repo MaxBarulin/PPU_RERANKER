@@ -13,6 +13,7 @@ import openpyxl
 # Каноническое имя поля -> варианты заголовка в реестре (после _norm_header):
 # заголовки Excel и названия колонок таблицы URPS.dbo.PPU_Export (MS SQL)
 COLUMNS = {
+    "source_id": ["id"],
     "reg_no": ["рег. №", "рег.№", "рег №", "регистрационный номер", "№", "№ п/п", "regnum"],
     "name": ["наименование", "наименование ппу", "title"],
     "before": ["до улучшения", "beforeimprovement"],
@@ -78,7 +79,7 @@ def records_from_rows(header, rows, first_row: int = 1, id_prefix: str = "row",
                       required: tuple[str, ...] = REQUIRED) -> list[dict]:
     """Строки таблицы (Excel или SQL) -> записи с каноническими полями.
 
-    `id` - регистрационный номер, а если его нет - `<id_prefix><номер строки>`.
+    Для SQL используем ID источника, иначе регистрационный номер или номер строки.
     """
     mapping = mapping if mapping is not None else _match_columns(header)
     missing = [f for f in required if f not in mapping]
@@ -94,6 +95,8 @@ def records_from_rows(header, rows, first_row: int = 1, id_prefix: str = "row",
         if isinstance(reg_no, float) and reg_no.is_integer():
             reg_no = rec["reg_no"] = int(reg_no)
         rec["id"] = str(reg_no) if reg_no is not None else f"{id_prefix}{row_idx}"
+        if id_prefix == "db" and rec.get("source_id") is not None:
+            rec["id"] = f"sql:{rec['source_id']}"
         if sheet is not None:
             rec["sheet"] = sheet
         rec["row"] = row_idx

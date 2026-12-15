@@ -22,9 +22,11 @@ from .index import VIEWS, build_index, save_index, view_texts
 from .loader import load_registry
 from .normalize import normalize_record
 from .prepare import report
+from .review import prepare_review
 
 VIEW_TITLES = {"name": "названия", "full": "полные тексты",
-               "problem": "проблемы («До»)", "solution": "решения («После»)"}
+               "problem": "проблемы («До»)", "after": "после улучшения",
+               "proposal": "предложения", "result": "результаты"}
 Progress = Callable[..., None]
 
 
@@ -62,6 +64,7 @@ def rebuild(raw_records: list[dict], index_dir: str | Path, embedder, model: str
     index = build_index(records, embed, model)
     index.meta.update(source=source, report=rep, instruct=getattr(embedder, "instruct", ""))
 
+    prepare_review(index, progress)
     progress(stage="Сохранение индекса")
     target = Path(index_dir)
     new = target.with_name(target.name + ".new")

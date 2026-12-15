@@ -181,3 +181,25 @@ def test_near_miss_is_disputed_and_shown_first(monkeypatch):
     res = mod.assess(index, q, fake_embed, cal=mod.DEFAULT_CALIBRATION)
     assert res["verdict"] == "unique" and not res["needs_llm"]
     assert res["candidates"][0]["id"] == "4"
+
+
+def test_review_legacy_index_and_single_pending(tmp_path):
+    import json
+    from ppu.review import prepare_review
+
+    record = dict(REGISTRY[0], status="На рассмотрении")
+    index = build_index([record], fake_embed)
+    save_index(index, tmp_path)
+    (tmp_path / "review.json").unlink()
+    (tmp_path / "meta.json").write_text(json.dumps({"count": 1}), encoding="utf-8")
+    old = {}
+    for field in ("name", "full", "problem", "solution"):
+        source = "after" if field == "solution" else field
+        old[field] = index.vectors[source]
+        old[field + "_mask"] = index.masks[source]
+    np.savez(tmp_path / "vectors.npz", **old)
+    loaded = load_index(tmp_path)
+    assert search(loaded, record, fake_embed)[0]["id"] == record["id"]
+    item, = prepare_review(loaded)["items"]
+    assert item["candidates"] == []
+    assert item["verdict"] == "unique"

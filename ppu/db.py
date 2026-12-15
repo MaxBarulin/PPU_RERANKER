@@ -183,11 +183,13 @@ def check(s: dict | None = None) -> dict:
         out["rows"] = count_rows(s)
         return out
     records = records_from_rows(columns, rows, first_row=1, id_prefix="db", required=DB_REQUIRED)
-    dup = sum(n - 1 for n in Counter(r["id"] for r in records).values() if n > 1)
+    numbers = Counter(r["reg_no"] for r in records if r.get("reg_no") is not None)
+    dup = sum(n - 1 for n in numbers.values())
     out.update(rows=len(rows), records=len(records),
                without_reg_no=sum(r.get("reg_no") is None for r in records),
                duplicate_ids=dup,
-               sample=[{"id": r["id"], "name": r.get("name"), "status": r.get("status"),
+               sample=[{"id": str(r["reg_no"]) if r.get("reg_no") is not None else "—",
+                        "name": r.get("name"), "status": r.get("status"),
                         "date_submitted": r.get("date_submitted"), "effect": r.get("effect")}
                        for r in records[:3]])
     return out

@@ -7,18 +7,20 @@
 <title>Обновление базы ППУ</title>
 <style>
 :root {
-  --bg: #f6f7f9; --panel: #fff; --text: #1d2330; --muted: #667085; --line: #e3e6eb;
-  --accent: #2f5bea; --accent-text: #fff;
-  --bad: #c2410c; --bad-bg: #fff1e8; --good: #15803d; --good-bg: #e9f8ee;
+  --bg: #f4f6f7; --panel: #fff; --text: #1c2c34; --muted: #556771; --line: #d4dce0;
+  --accent: #005d80; --accent-text: #fff;
+  --bad: #a93523; --bad-bg: #fff1e8; --good: #236443; --good-bg: #e9f8ee;
 }
 @media (prefers-color-scheme: dark) {
+  header .logo { filter: brightness(2.6) saturate(.7); }
   :root {
-    --bg: #12151b; --panel: #1b1f27; --text: #e6e8ec; --muted: #98a2b3; --line: #2c323d;
-    --accent: #6d8cff; --accent-text: #0d1117;
-    --bad: #fb923c; --bad-bg: #2d1c12; --good: #4ade80; --good-bg: #12291b;
+    --bg: #14191c; --panel: #1e2529; --text: #e5ebee; --muted: #adbbc2; --line: #3b484e;
+    --accent: #80c9e5; --accent-text: #0d1117;
+    --bad: #ff9e88; --bad-bg: #2d1c12; --good: #81c7a2; --good-bg: #12291b;
   }
 }
 * { box-sizing: border-box; }
+a, a:visited { color: var(--accent); }
 body { margin: 0; background: var(--bg); color: var(--text);
        font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
 header { padding: 8px 24px; border-bottom: 1px solid var(--line); background: var(--panel);
@@ -28,57 +30,57 @@ header .logo { height: 46px; width: auto; display: block; } /* фон прозр
 header .center { text-align: center; }
 header h1 { margin: 0; font-size: 18px; line-height: 1.3; }
 header .links { justify-self: end; display: flex; gap: 14px; flex-wrap: wrap; justify-content: flex-end; align-items: baseline; }
-header .links a { color: var(--accent); font-size: 13px; }
+header .links a { color: var(--accent); font-size: 13px; text-underline-offset: 3px; }
 @media (max-width: 760px) { header { grid-template-columns: 1fr; justify-items: center; gap: 8px; }
                             header .logo-link, header .links { justify-self: center; }
                             header .logo { height: 32px; } }
-main { max-width: 760px; margin: 0 auto; padding: 20px 16px; display: grid; gap: 16px; }
-.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px; }
+main { grid-template-columns: minmax(0, 1fr); max-width: 760px; margin: 0 auto; padding: 20px 16px; display: grid; gap: 16px; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 3px; padding: 18px; }
 .panel h2 { margin: 0 0 10px; font-size: 16px; }
-dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; }
+dl { display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr); gap: 4px 16px; margin: 0; }
 dt { color: var(--muted); }
 dd { margin: 0; overflow-wrap: anywhere; }
 label { display: block; font-weight: 600; font-size: 13px; margin: 12px 0 6px; }
 input[type=file], input[type=password] { width: 100%; font: inherit; color: inherit; background: var(--bg);
-       border: 1px solid var(--line); border-radius: 7px; padding: 8px 10px; }
+       border: 1px solid var(--line); border-radius: 3px; padding: 8px 10px; }
 .actions { display: flex; gap: 10px; align-items: center; margin-top: 16px; flex-wrap: wrap; }
-button { font: inherit; font-weight: 600; border: 0; border-radius: 7px; padding: 9px 18px;
+button { font: inherit; font-weight: 600; border: 0; border-radius: 3px; padding: 9px 18px;
          background: var(--accent); color: var(--accent-text); cursor: pointer; }
 button.ghost { background: transparent; color: var(--muted); border: 1px solid var(--line); }
 button:disabled { opacity: .55; cursor: not-allowed; }
 .hint { color: var(--muted); font-size: 13px; margin: 8px 0 0; }
-.bar { height: 10px; border-radius: 5px; background: var(--line); overflow: hidden; margin: 10px 0 6px; }
+.bar { height: 10px; border-radius: 3px; background: var(--line); overflow: hidden; margin: 10px 0 6px; }
 .bar > div { height: 100%; background: var(--accent); transition: width .4s; }
 .bar.busy > div { width: 30% !important; animation: slide 1.4s ease-in-out infinite; }
 @keyframes slide { from { margin-left: -30%; } to { margin-left: 100%; } }
-.error { color: var(--bad); background: var(--bad-bg); border-radius: 8px; padding: 12px 14px; }
-.ok { color: var(--good); background: var(--good-bg); border-radius: 8px; padding: 12px 14px; }
+.error { color: var(--bad); background: var(--bad-bg); border-radius: 3px; padding: 12px 14px; }
+.ok { color: var(--good); background: var(--good-bg); border-radius: 3px; padding: 12px 14px; }
 details summary { cursor: pointer; color: var(--accent); margin-top: 12px; }
 .steps { display: grid; gap: 14px; margin-top: 6px; }
-.step { display: grid; grid-template-columns: 28px 1fr; gap: 10px; align-items: start; }
-.num { width: 26px; height: 26px; border-radius: 50%; background: var(--bg); border: 1px solid var(--line);
+.step { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 10px; align-items: start; }
+.num { width: 26px; height: 26px;
        display: grid; place-items: center; font-weight: 700; font-size: 13px; color: var(--muted); }
 .step h3 { margin: 2px 0 4px; font-size: 15px; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 input[type=number] { width: 90px; font: inherit; color: inherit; background: var(--bg);
-       border: 1px solid var(--line); border-radius: 7px; padding: 7px 8px; }
-a.button { display: inline-block; text-decoration: none; font-weight: 600; border-radius: 7px; padding: 9px 18px;
+       border: 1px solid var(--line); border-radius: 3px; padding: 7px 8px; }
+a.button { display: inline-block; text-decoration: none; font-weight: 600; border-radius: 3px; padding: 9px 18px;
            background: var(--accent); color: var(--accent-text); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-.chip { font-size: 12px; padding: 1px 8px; border-radius: 5px; background: var(--bg); border: 1px solid var(--line); }
+.chip { font-size: 12px; padding: 1px 8px; border-radius: 3px; background: var(--bg); border: 1px solid var(--line); }
 button.link { background: none; border: 0; padding: 0; color: var(--muted); font-weight: 400;
               text-decoration: underline; font-size: 13px; }
 [hidden] { display: none !important; }
 .panel h3 { margin: 4px 0 6px; font-size: 15px; }
 .db-check ul { margin: 6px 0 0; padding-left: 18px; }
-#content { display: grid; gap: 16px; }
+#content { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 #login { max-width: 420px; width: 100%; margin: 40px auto 0; }
 #login input { width: 100%; font: inherit; color: inherit; background: var(--bg);
-               border: 1px solid var(--line); border-radius: 7px; padding: 8px 10px; }
+               border: 1px solid var(--line); border-radius: 3px; padding: 8px 10px; }
 #login-error { color: var(--bad); font-size: 13px; min-height: 18px; margin-top: 8px; }
 
 pre { white-space: pre-wrap; font-size: 12px; background: var(--bg); border: 1px solid var(--line);
-      border-radius: 7px; padding: 10px; max-height: 420px; overflow: auto; }
+      border-radius: 3px; padding: 10px; max-height: 420px; overflow: auto; }
 </style>
 </head>
 <body>
@@ -86,7 +88,7 @@ pre { white-space: pre-wrap; font-size: 12px; background: var(--bg); border: 1px
   <a class="logo-link" href="/"><img class="logo" src="/logo.png" alt="ОСК «Адмиралтейские верфи»"></a>
   <div class="center"><h1>Обновление базы ППУ</h1></div>
   <nav class="links">
-    <a href="/">← к проверке ППУ</a>
+    <a href="/">Проверка ППУ</a>
     <a href="#" id="logout" hidden>выйти</a>
   </nav>
 </header>
@@ -159,10 +161,10 @@ pre { white-space: pre-wrap; font-size: 12px; background: var(--bg); border: 1px
       <div class="step"><div class="num">2</div><div>
         <h3>Разметить</h3>
         <div class="row">
-          <a class="button" href="/label" id="label-link">Размечать вручную →</a>
+          <a class="button" href="/label" id="label-link">Разметить вручную</a>
           <button type="button" id="llm-label" class="ghost" hidden>Разметить с помощью LLM</button>
           <button type="button" id="llm-stop" class="ghost" hidden>Остановить</button>
-          <a href="/label?review=1" id="review-link" hidden>проверить метки LLM →</a>
+          <a href="/label?review=1" id="review-link" hidden>Проверить метки LLM</a>
         </div>
         <p class="hint">Вручную: можно прерываться и размечать вдвоём, метки сохраняются сразу.
           С помощью LLM: судья размечает все ещё не размеченные пары по тем же правилам. Это идёт в фоне,
@@ -187,7 +189,8 @@ pre { white-space: pre-wrap; font-size: 12px; background: var(--bg); border: 1px
 <script>
 const $ = (s) => document.querySelector(s);
 // все тире и прочерки (в том числе из текстов реестра) показываем обычным "-"
-const esc = (s) => String(s ?? "").replace(/[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]/g, "-").replace(/[&<>"']/g, (c) =>
+const plain = (s) => String(s ?? "").replace(/[\p{Dash}\u00ad]/gu, "-");
+const esc = (s) => plain(s).replace(/[&<>"']/g, (c) =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmtTime = (s) => (s || "").replace("T", " ");
 let timer = null;
@@ -234,10 +237,10 @@ function renderJob(j) {
   $("#upload").disabled = running;
   $("#rebuild").disabled = running;
   $("#rebuild").hidden = !j.registry;
-  if (j.registry) $("#rebuild").textContent = `Пересобрать из последнего файла (${j.registry})`;
+  if (j.registry) $("#rebuild").textContent = `Пересобрать из последнего файла (${plain(j.registry)})`;
   if (j.db) {
     $("#db-block").hidden = !j.db.configured;
-    $("#db-target").textContent = j.db.target ? `Источник: ${j.db.target}` : "";
+    $("#db-target").textContent = j.db.target ? `Источник: ${plain(j.db.target)}` : "";
   }
   $("#db-rebuild").disabled = running;
   if (j.status === "idle") { box.hidden = true; return; }
@@ -389,7 +392,7 @@ async function loadCalib() {
       box.innerHTML = `<div class="error">${esc(j.error)}</div>`;
     }
   } catch (e) {
-    $("#calib-status").textContent = e.message;
+    $("#calib-status").textContent = plain(e.message);
   }
 }
 
@@ -456,7 +459,7 @@ function showLogin(msg) {
   $("#content").hidden = true;
   $("#logout").hidden = true;
   $("#login").hidden = false;
-  $("#login-error").textContent = msg && msg !== "Нужен пароль администратора" ? msg : "";
+  $("#login-error").textContent = msg && msg !== "Нужен пароль администратора" ? plain(msg) : "";
   $("#password").focus();
 }
 
@@ -476,7 +479,7 @@ $("#login-form").addEventListener("submit", async (ev) => {
     showContent(true);
   } catch (e) {
     setToken("");
-    $("#login-error").textContent = e.message === "Неверный пароль администратора" ? "Неверный пароль" : e.message;
+    $("#login-error").textContent = e.message === "Неверный пароль администратора" ? "Неверный пароль" : plain(e.message);
   }
 });
 $("#logout").addEventListener("click", (ev) => { ev.preventDefault(); showLogin(); });

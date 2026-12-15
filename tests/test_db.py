@@ -186,6 +186,37 @@ def test_urps_column_names_without_proposal(db_env, monkeypatch):
     # табельный номер (персональные данные) и прочие лишние колонки не читаются
     assert not any("TabNum" in x for x in seen if isinstance(x, str) and "TOP 0" not in x)
     r = db.load_registry_db()[0]
-    assert r["id"] == "19" and r["name"].startswith("Звукоизоляция") and r["effect"] == 15000
+    assert r["id"] == "sql:9" and r["reg_no"] == 19
+    assert r["name"].startswith("Звукоизоляция") and r["effect"] == 15000
     assert r["date_submitted"] == "2018-10-18" and r["date_implemented"] == "2019-10-01"
     assert r["result"] == "Тише" and "proposal" not in r
+
+
+def test_review_from_sql(db_env, monkeypatch, tmp_path):
+    from ppu.index import load_index
+    from ppu.rebuild import rebuild_from_db
+    from test_search import fake_embed
+
+    columns = ["ID", "RegNum", "Title", "Status", "BeforeImprovement",
+               "AfterImprovement", "Proposal", "Result"]
+    rows = [(1, 15, "Шум станка", "На рассмотрении", None, "Кожух", "Экран", "Тише"),
+            (2, 15, "Шум станка", "Реализовано", None, "Кожух", "Экран", "Тише"),
+            (3, None, "Стол", " На рассмотрении ", None, None, None, None),
+            (4, None, "Тележка", None, None, None, None, None)]
+    fake_pymssql(monkeypatch, columns=columns, rows=rows)
+    assert db.check()["duplicate_ids"] == 1
+    monkeypatch.setattr(embed_mod, "Embedder", FakeEmbedder)
+    rebuild_from_db(tmp_path / "index", tmp_path / "cache.sqlite")
+    index = load_index(tmp_path / "index")
+    assert len(index.review["items"]) == 2
+    assert not index.masks["problem"].any()
+    for view in ("after", "proposal", "result"):
+        assert index.masks[view].tolist() == [True, True, False, False]
+    monkeypatch.setattr(web, "engine", lambda: (index, fake_embed))
+    items = TestClient(web.app).get("/api/review").json()
+    assert {r["reg_no"] for r in items} == {15, None}
+    item = next(r for r in items if r["reg_no"] == 15)
+    assert item["verdict"] == "repeat"
+    assert item["texts"]["result"] == "Тише"
+    assert item["candidates"][0]["id"] == "sql:2"
+    assert all(c["id"] != "sql:1" for c in item["candidates"])
