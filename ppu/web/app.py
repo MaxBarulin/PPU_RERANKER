@@ -4,7 +4,8 @@ import os
 import sys
 import threading
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
+from datetime import datetime, time as clock_time, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlparse
@@ -96,10 +97,15 @@ def judge() -> Judge | None:
 # служебных адресов
 @asynccontextmanager
 async def lifespan(app):
-    await run_in_threadpool(_resume_commission)
+    scheduler = asyncio.create_task(_daily_refresh()) if db.configured() else None
     try:
+        await run_in_threadpool(_resume_commission)
         yield
     finally:
+        if scheduler is not None:
+            scheduler.cancel()
+            with suppress(asyncio.CancelledError):
+                await scheduler
         commission.reset()
 
 
@@ -498,6 +504,7 @@ def index_status():
     name = (src.read_text(encoding="utf-8") if src.exists() else reg.name) if reg.exists() else None
     return {**JOB.snapshot(), "token_required": bool(os.getenv("PPU_ADMIN_TOKEN")),
             "registry": name,
+            "db_schedule": f"Ежедневное обновление в {REFRESH_TIME:%H:%M %Z}" if db.configured() else None,
             "db": {"configured": db.configured(), "target": db.describe() if db.configured() else None}}
 
 
@@ -541,15 +548,48 @@ def db_check():
         raise HTTPException(status_code=502, detail=str(e))
 
 
+MOSCOW = timezone(timedelta(hours=3), "МСК")
+REFRESH_TIME = clock_time(6, 15, tzinfo=MOSCOW)
+
+
+def _next_refresh(now: datetime) -> datetime:
+    local = now.astimezone(MOSCOW)
+    target = datetime.combine(local.date(), REFRESH_TIME)
+    return target if local <= target else target + timedelta(days=1)
+
+
+def _start_db_refresh(*, scheduled=False):
+    def work(progress):
+        return rebuild_from_db(_index_dir(), _cache_path(), progress)
+
+    source = f"база данных {db.describe()}"
+    if scheduled:
+        source = "По расписанию - " + source
+    return JOB.start(work, on_success=_reload, source=source)
+
+
+async def _daily_refresh():
+    target = _next_refresh(datetime.now(MOSCOW))
+    while True:
+        now = datetime.now(MOSCOW)
+        delay = (target - now).total_seconds()
+        if delay > 0:
+            await asyncio.sleep(min(delay, 60))
+            continue
+        # Если в 06:15 идёт ручная сборка или загрузка Excel, дождёмся её окончания.
+        if _upload_lock.locked() or not _start_db_refresh(scheduled=True):
+            await asyncio.sleep(30)
+            continue
+        print(f"{now.isoformat(timespec='seconds')} Запущено обновление из SQL по расписанию", flush=True)
+        target = datetime.combine(now.date() + timedelta(days=1), REFRESH_TIME)
+
+
 @app.post("/api/index/rebuild-db", dependencies=ADMIN)
 def index_rebuild_db():
     """Пересобрать индекс из базы данных (вместо Excel)."""
     if not db.configured():
         raise HTTPException(status_code=422, detail="База не настроена: DB_* в .env")
-
-    def work(progress):
-        return rebuild_from_db(_index_dir(), _cache_path(), progress)
-    if not JOB.start(work, on_success=_reload, source=f"база данных {db.describe()}"):
+    if not _start_db_refresh():
         raise HTTPException(status_code=409, detail="Сборка индекса уже идёт")
     return JOB.snapshot()
 

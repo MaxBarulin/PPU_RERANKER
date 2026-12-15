@@ -124,6 +124,7 @@ pre { white-space: pre-wrap; font-size: 12px; background: var(--bg); border: 1px
     <h2>Обновить реестр</h2>
     <div id="db-block" hidden>
       <h3>Из базы данных</h3>
+      <div id="db-schedule"></div>
       <div class="hint" id="db-target" style="margin:0 0 4px"></div>
       <div class="actions" style="margin-top:8px">
         <button type="button" id="db-rebuild">Обновить из базы</button>
@@ -271,6 +272,7 @@ function renderJob(j) {
   if (j.registry) $("#rebuild").textContent = `Пересобрать из последнего файла (${plain(j.registry)})`;
   if (j.db) {
     $("#db-block").hidden = !j.db.configured;
+    $("#db-schedule").textContent = j.db_schedule || "";
     $("#db-target").textContent = j.db.target ? `Источник: ${plain(j.db.target)}` : "";
   }
   $("#db-rebuild").disabled = running;
@@ -297,13 +299,18 @@ function renderJob(j) {
   }
 }
 
+let lastJob = null;
 async function poll() {
   clearTimeout(timer);
   try {
     const j = await api("/api/index/status");
-    renderJob(j);
+    const key = JSON.stringify([j.status, j.started, j.finished, j.db, j.registry]);
+    const changed = j.status === "running" || key !== lastJob;
+    if (changed) renderJob(j);
+    lastJob = key;
     if (j.status === "running") { timer = setTimeout(poll, 1500); return; }
-    if (j.status === "done") loadInfo();
+    if (changed && j.status === "done") loadInfo();
+    if (j.db.configured && !$("#content").hidden) timer = setTimeout(poll, 30000);
   } catch (e) {
     if (!$("#content").hidden) timer = setTimeout(poll, 5000);  // веб перезапускается - попробуем ещё
   }

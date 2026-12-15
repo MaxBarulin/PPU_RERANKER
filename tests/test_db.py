@@ -152,6 +152,7 @@ def test_web_db_check_and_rebuild(db_env, monkeypatch, tmp_path):
     c = TestClient(web.app)
 
     st = c.get("/api/index/status").json()
+    assert st["db_schedule"] == "Ежедневное обновление в 06:15 МСК"
     assert st["db"] == {"configured": True, "target": "SRV-SPSQL3 / URPS / PPU_Export"}
     assert c.post("/api/db/check").json()["records"] == 3
     assert c.post("/api/index/rebuild-db").status_code == 200
@@ -220,3 +221,46 @@ def test_review_from_sql(db_env, monkeypatch, tmp_path):
     assert item["texts"]["result"] == "Тише"
     assert item["candidates"][0]["id"] == "sql:2"
     assert all(c["id"] != "sql:1" for c in item["candidates"])
+
+
+def test_daily_refresh_moscow_time():
+    from datetime import timezone
+
+    morning = datetime(2026, 12, 31, 3, 15, tzinfo=timezone.utc)
+    assert web._next_refresh(morning) == morning
+    assert web._next_refresh(morning.replace(minute=14)) == morning
+    assert web._next_refresh(morning.replace(hour=12, minute=45)) == datetime(
+        2027, 1, 1, 6, 15, tzinfo=web.MOSCOW)
+
+
+def test_daily_refresh_waits_for_manual_job(monkeypatch):
+    import asyncio
+    from datetime import timedelta
+
+    class Clock(datetime):
+        current = datetime(2026, 12, 1, 6, 14, 59, tzinfo=web.MOSCOW)
+
+        @classmethod
+        def now(cls, tz):
+            return cls.current
+
+    attempts = []
+
+    def start(*, scheduled):
+        assert scheduled
+        attempts.append(Clock.current)
+        return len(attempts) > 1
+
+    async def sleep(seconds):
+        Clock.current += timedelta(seconds=seconds)
+        if len(attempts) >= 3 or Clock.current.day > 2:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(web, "datetime", Clock)
+    monkeypatch.setattr(web, "_start_db_refresh", start)
+    monkeypatch.setattr(web, "asyncio", types.SimpleNamespace(sleep=sleep))
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(web._daily_refresh())
+    assert [t.strftime("%d %H:%M:%S") for t in attempts] == [
+        "01 06:15:00", "01 06:15:30", "02 06:15:00",
+    ]
