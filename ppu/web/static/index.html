@@ -163,9 +163,15 @@ button.small { padding: 5px 12px; font-size: 13px; }
                                                        text-underline-offset: 5px; }
 #stats b { font-variant-numeric: tabular-nums; }
 .proposal > summary:hover { background: var(--similar-bg); }
-#tools { display:flex; gap:12px; margin:18px 0; justify-content:space-between; }
+.judge-line { font-size: 13px; background: transparent; }
+.conclusion { border-bottom: 1px solid var(--line); padding: 14px 20px; }
+.conclusion p { margin: 4px 0; }
+.conclusion h3 { font-size: 16px; margin: 0 0 8px; }
+.conclusion button { margin-top: 8px; }
+#judge-progress { margin-top: 8px; }
+#tools { display:flex; flex-wrap:wrap; gap:12px; margin:18px 0; justify-content:space-between; }
 #lookup { max-width:420px; background:var(--panel); }
-#order { font:inherit; color:inherit; padding:8px; border:1px solid var(--line); border-radius: 3px; background:var(--panel); }
+#llm-filter, #order { font:inherit; color:inherit; padding:8px; border:1px solid var(--line); border-radius: 3px; background:var(--panel); }
 #queue { background:var(--panel); border:1px solid var(--line); border-radius: 3px; }
 .proposal { scroll-margin-top: 48px; overflow-wrap: anywhere; }
 .proposal + .proposal { border-top: 1px solid var(--line); }
@@ -197,7 +203,7 @@ button.small { padding: 5px 12px; font-size: 13px; }
   .modes, #review { padding:0 12px; }
   #stats { gap: 2px 12px; }
   #tools { flex-wrap:wrap; }
-  #order, #lookup { width: 100%; max-width: 100%; }
+  #llm-filter, #order, #lookup { width: 100%; max-width: 100%; }
   .queue-head { display: none; }
   .proposal { scroll-margin-top: 0; }
   .proposal > summary { grid-template-columns: 1fr auto 14px; padding: 12px; gap: 8px; }
@@ -228,8 +234,16 @@ button.small { padding: 5px 12px; font-size: 13px; }
 </nav>
 <section id="review">
   <div id="stats" role="group" aria-label="По результату проверки"></div>
+  <div id="judge-progress" class="sub" role="status"></div>
   <div id="tools" hidden>
     <input type="search" id="lookup" placeholder="Поиск по названию или номеру" aria-label="Поиск по названию или номеру">
+    <select id="llm-filter" aria-label="Статус проверки LLM" hidden>
+      <option value="all">Все проверки LLM</option>
+      <option value="done">Проверено LLM</option>
+      <option value="waiting">Ожидают проверки</option>
+      <option value="different">Оценки расходятся</option>
+      <option value="error">Ошибки проверки</option>
+    </select>
     <select id="order" aria-label="Сортировка">
       <option value="risk">Сначала низкая уникальность</option>
       <option value="unique">Сначала высокая уникальность</option>
@@ -476,15 +490,101 @@ function setMode() {
 window.addEventListener("hashchange", setMode);
 setMode();
 
+let judgeStates = {}, revision = -1, pollTimer, pollNumber = 0;
+const stateOf = r => judgeStates[r.review_key] || {};
+const differs = r => stateOf(r).result && stateOf(r).result.verdict !== r.verdict;
+
+function judgeLine(r) {
+  const {status, result} = stateOf(r);
+  if (result) return `<div class="judge-line v-${result.verdict}">LLM: ${labels[result.verdict]} · ${Math.round(result.uniqueness * 100)}%</div>`;
+  const caption = {running:"Проверяется", queued:"В очереди", error:"Ошибка", empty:"Нет аналогов"};
+  return status ? `<div class="sub">LLM: ${caption[status]}</div>` : "";
+}
+
+function conclusion(r) {
+  const {status, result} = stateOf(r);
+  if (!status || status === "empty") return "";
+  const action = {queued:"Проверить первым", error:"Повторить проверку", done:"Проверить заново"};
+  return `<div class="conclusion">
+    ${result ? `<h3>Заключение LLM${differs(r) ? " · оценки расходятся" : ""}</h3>
+      <p>Векторы: ${labels[r.verdict]} · ${Math.round(r.uniqueness * 100)}% уникальности</p>
+      <p>LLM: ${labels[result.verdict]} · ${Math.round(result.uniqueness * 100)}% уникальности</p>
+      <p>${esc(result.summary)}</p>${result.uncertain ? "<p>По части аналогов недостаточно данных.</p>" : ""}`
+      : status === "error" ? esc(stateOf(r).message) : judgeLine(r)}
+    ${action[status] ? `<button class="ghost small" data-judge="${esc(r.review_key)}">${action[status]}</button>` : ""}
+  </div>`;
+}
+
+function analog(r, c) {
+  const decision = stateOf(r).result?.decisions[c.id];
+  if (!decision) return candidate(c);
+  return candidate({...c, llm: decision, relation_vectors: c.relation,
+    relation: decision.relation, uncertain: decision.code === "unclear"});
+}
+
+async function pollJudges() {
+  const requestNumber = ++pollNumber;
+  clearTimeout(pollTimer);
+  try {
+    const response = await fetch("/api/review/status?since=" + revision);
+    if (!response.ok) throw new Error();
+    const progress = await response.json();
+    if (requestNumber !== pollNumber) return;
+    if (progress.states && progress.revision !== revision) {
+      if (reviews.some(r => !progress.states[r.review_key])) {
+        $("#judge-progress").textContent = "Реестр обновился. Обновите страницу.";
+        return;
+      }
+      revision = progress.revision;
+      judgeStates = progress.states;
+      $("#judge-progress").textContent = `Проверено LLM: ${progress.done} из ${progress.total}` +
+        (progress.errors ? ` · ошибок: ${progress.errors}` : "") +
+        (progress.empty ? ` · без аналогов: ${progress.empty}` : "");
+      drawQueue();
+    }
+  } catch {
+    if (requestNumber !== pollNumber) return;
+    $("#judge-progress").textContent = "Нет связи с сервером. Повторяем запрос.";
+    revision = -1;
+  }
+  pollTimer = setTimeout(pollJudges, 5000);
+}
+
+$("#queue").addEventListener("click", async event => {
+  const btn = event.target.closest("[data-judge]");
+  if (!btn) return;
+  btn.disabled = true;
+  try {
+    await post("/api/review/" + btn.dataset.judge + "/judge", {});
+    await pollJudges();
+  } catch (error) {
+    btn.disabled = false;
+    $("#judge-progress").textContent = plain(error.message);
+  }
+});
+
 function drawQueue() {
+  const opened = new Map();
+  const focused = document.activeElement;
+  const focusRow = focused.closest(".proposal")?.dataset.row;
+  for (const row of document.querySelectorAll(".proposal[open]")) {
+    opened.set(row.dataset.row, [...row.querySelectorAll(".cand")].map(c => c.open));
+  }
+  const mode = $("#llm-filter").value;
+  function matchesJudge(r) {
+    const status = stateOf(r).status;
+    if (mode === "different") return differs(r);
+    if (mode === "waiting") return status === "queued" || status === "running";
+    return mode === "all" || mode === status;
+  }
   const search = plain($("#lookup").value).trim().toLocaleLowerCase("ru");
-  const rows = reviews.filter(r => (filter === "all" || r.verdict === filter ||
+  const rows = reviews.filter(r => matchesJudge(r) && (filter === "all" || r.verdict === filter ||
     (filter === "uncertain" && r.uncertain)) &&
     [r.name, r.reg_no].some(x => plain(x).toLocaleLowerCase("ru").includes(search)));
   if ($("#order").value === "unique") rows.reverse();
   if ($("#order").value === "date") rows.sort((a,b) => (b.date || "").localeCompare(a.date || ""));
   const headings = `<div class="queue-head"><span>Рег. номер</span><span>Дата подачи</span>
-    <span>Наименование ППУ</span><span>Результат проверки</span><span class="percent">Уникальность</span></div>`;
+    <span>Наименование ППУ</span><span>Результат проверки</span><span class="percent">Уникальность по векторам</span></div>`;
   $("#queue").innerHTML = rows.length ? headings + rows.map(r => {
     const number = r.reg_no == null ? "Без номера" : "№ " + esc(r.reg_no);
     const date = r.date ? esc(r.date.split("-").reverse().join(".")) : "-";
@@ -493,20 +593,32 @@ function drawQueue() {
                     ["after","После улучшения"], ["result","Результат"]];
     const body = fields.filter(([key]) => r.texts[key]).map(([key,title]) =>
       `<div><h4>${title}</h4><p>${esc(r.texts[key])}</p></div>`).join("");
-    return `<details class="proposal">
+    return `<details class="proposal" data-row="${r.row}">
       <summary>
         <span>${number}</span><span class="sub">${date}</span><strong>${esc(r.name)}</strong>
         <div><span class="badge v-${r.verdict}">${labels[r.verdict]}</span>
-          ${r.uncertain ? '<div class="sub">Спорный случай</div>' : ""}</div>
+          ${r.uncertain ? '<div class="sub">Спорный случай</div>' : ""}${judgeLine(r)}</div>
         <div class="percent"><b>${pct}%</b><div class="sub">уникальность</div></div>
       </summary>
+      ${conclusion(r)}
       <div class="compare">
         <div class="details">${body || "<p>Только наименование</p>"}</div>
         <div><h3>${r.verdict === "unique" ? "Ближайшие по поиску" : "Похожие ППУ · " + r.close}</h3>
         ${r.close > r.candidates.length ? `<p class="sub">Показано ${r.candidates.length} из ${r.close}</p>` : ""}
-        ${r.candidates.map(candidate).join("") || "Других записей нет"}</div>
+        ${r.candidates.map(c => analog(r, c)).join("") || "Других записей нет"}</div>
       </div></details>`;
   }).join("") : '<div class="empty">По этим условиям заявок нет</div>';
+  for (const row of document.querySelectorAll(".proposal")) {
+    const flags = opened.get(row.dataset.row);
+    if (!flags) continue;
+    row.open = true;
+    row.querySelectorAll(".cand").forEach((c, i) => c.open = flags[i]);
+  }
+  if (focusRow) {
+    const row = document.querySelector(`.proposal[data-row="${focusRow}"]`);
+    const target = focused.matches("button") && row?.querySelector("[data-judge]");
+    (target || row?.querySelector("summary"))?.focus({preventScroll: true});
+  }
 }
 
 async function loadQueue() {
@@ -514,12 +626,18 @@ async function loadQueue() {
     const response = await fetch("/api/review");
     const data = await response.json();
     if (!response.ok) throw new Error(data.detail || response.status);
-    reviews = data;
+    reviews = data.map((r, row) => ({...r, row}));
     if (!reviews.length) {
       $("#queue").innerHTML = '<div class="empty">В текущем реестре нет ППУ со статусом «На рассмотрении»</div>';
       return;
     }
     $("#tools").hidden = false;
+    if (reviews[0].review_key) {
+      $("#llm-filter").hidden = false;
+      pollJudges();
+    } else {
+      $("#judge-progress").textContent = "Для автоматической проверки нужна локальная LLM.";
+    }
     const groups = {all: "Все", repeat: "Возможные повторы",
                     alternative: "Другие решения", similar: "Похожие", unique: "Без совпадений", uncertain: "Спорные"};
     $("#stats").innerHTML = Object.entries(groups).map(([key,label]) => {
@@ -542,6 +660,7 @@ $("#stats").onclick = e => {
 };
 $("#lookup").oninput = drawQueue;
 $("#order").onchange = drawQueue;
+$("#llm-filter").onchange = drawQueue;
 
 fetch("/api/info").then((r) => r.json()).then((i) => {
   llmAvailable = i.llm;

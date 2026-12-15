@@ -4,6 +4,7 @@ import os
 import sys
 import threading
 import time
+from contextlib import asynccontextmanager
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlparse
@@ -24,6 +25,7 @@ from ..index import load_index
 from .. import db
 from ..rebuild import Job, rebuild_from_db, rebuild_from_excel
 from ..judge import Judge
+from ..commission import Commission
 from ..lexical import lemmas
 from ..llm import LLM, CancelToken, LLMCancelled, LLMError, is_local
 from ..search import make_query
@@ -92,7 +94,16 @@ def judge() -> Judge | None:
 
 # Документацию API (/docs, /openapi.json) не публикуем: незачем показывать всем список
 # служебных адресов
-app = FastAPI(title="Проверка ППУ", docs_url=None, redoc_url=None, openapi_url=None)
+@asynccontextmanager
+async def lifespan(app):
+    await run_in_threadpool(_resume_commission)
+    try:
+        yield
+    finally:
+        commission.reset()
+
+
+app = FastAPI(lifespan=lifespan, title="Проверка ППУ", docs_url=None, redoc_url=None, openapi_url=None)
 
 # Тексты страниц и скрипты - только свои; чужой сайт не встроит страницу в рамку
 # (защита от «подсовывания» кнопок), запросы - только к этому же серверу
@@ -210,13 +221,62 @@ def info():
 
 
 _review_lock = threading.Lock()
+commission = Commission()
+
+
+def _local_judge():
+    ep = config.llm()
+    return judge() if ep.configured and is_local(ep.base_url) else None
+
+
+def _schedule_review():
+    index, _ = engine()
+    items = prepare_review(index)["items"]
+    local = _local_judge()
+    if not local:
+        return items
+    directory = _index_dir().with_name(_index_dir().name + ".commission")
+    keys = commission.schedule(items, local, directory)
+    return [dict(item, review_key=key) for item, key in zip(items, keys)]
+
+
+def _resume_commission():
+    if not _local_judge():
+        return
+    try:
+        with _review_lock:
+            _schedule_review()
+    except NoIndex:
+        pass
+    except Exception as exc:
+        print(f"Не удалось запустить проверку комиссии: {exc}", file=sys.stderr)
 
 
 @app.get("/api/review")
 def review():
-    index, _ = engine()
     with _review_lock:
-        return prepare_review(index)["items"]
+        return _schedule_review()
+
+
+@app.get("/api/review/status")
+def review_status(since: int | None = None, progress_only: bool = False):
+    return commission.snapshot(since, progress_only=progress_only)
+
+
+@app.post("/api/review/retry", dependencies=ADMIN)
+def review_retry():
+    _resume_commission()
+    commission.retry()
+    return commission.snapshot(progress_only=True)
+
+
+@app.post("/api/review/{key}/judge")
+def review_judge(key: str):
+    try:
+        commission.retry(key)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Заявка недоступна. Обновите страницу.")
+    return {"ok": True}
 
 
 def _assess(ppu: PPU, with_llm: bool, token: CancelToken) -> dict:
@@ -225,8 +285,12 @@ def _assess(ppu: PPU, with_llm: bool, token: CancelToken) -> dict:
     j = judge() if with_llm else None
     # весь реестр: под «Показать ещё» - всё найденное (общие слова или близость > 0),
     # по общему рейтингу поиска
+    def manual_judge(q, cands):
+        with commission.manual():
+            return j(q, cands, token=token)
+
     res = assess(index, query, embedder, force_judge=with_llm, top_k=None,
-                 judge=(lambda q, cands: j(q, cands, token=token)) if j else None)
+                 judge=manual_judge if j else None)
     res["query"] = {"name": query["name_clean"], "completeness": query["completeness"],
                     "entities": query["entities"]}
     # «Показать ещё» бывает на тысячи карточек: служебные поля поиска интерфейсу не нужны
@@ -397,8 +461,11 @@ def _source_file() -> Path:
 
 
 def _reload():
-    engine.cache_clear()
-    _records_by_id.cache_clear()
+    with _review_lock:
+        commission.reset()
+        engine.cache_clear()
+        _records_by_id.cache_clear()
+    _resume_commission()
 
 
 def _start(path: Path, source: str):
@@ -563,6 +630,7 @@ def calib_apply():
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
     calibrate.save_calibration(fitted)
+    _resume_commission()
     return {"report": text, "source": fitted.source}
 
 
@@ -570,6 +638,7 @@ def calib_apply():
 def calib_reset():
     """Вернуть пороги по умолчанию (с синтетики). Разметка не удаляется."""
     thresholds_path().unlink(missing_ok=True)
+    _resume_commission()
     return {"source": active_calibration().source}
 
 

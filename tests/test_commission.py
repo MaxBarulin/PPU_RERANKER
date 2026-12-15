@@ -1,0 +1,109 @@
+import json
+import time
+
+from fastapi.testclient import TestClient
+
+from ppu.commission import Commission
+from ppu.index import build_index
+from ppu.judge import Judge
+from ppu.web import app as web
+from test_search import REGISTRY, fake_embed
+
+
+class LocalModel:
+    model = "test"
+    base_url = "http://127.0.0.1:8003/v1"
+    extra_body = {}
+
+    def __init__(self):
+        self.calls = []
+
+    def json(self, system, user, **kwargs):
+        body = json.loads(user)
+        self.calls.append(body)
+        if "comparisons" in body:
+            return {"summary": "Итог по всем аналогам"}
+        return {"summary": "Сравнение", "items": [
+            {"id": c["id"], "v": "dup", "why": "Одинаковое решение"}
+            for c in body["candidates"]]}
+
+
+def item(name, count=1):
+    return {"name": name, "texts": {}, "candidates": [
+        {"id": str(i), "name": str(i), "texts": {}} for i in range(count)]}
+
+
+def wait_for_queue(queue):
+    deadline = time.monotonic() + 5
+    while queue.snapshot()["active"] and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert not queue.snapshot()["active"]
+    return queue.snapshot()
+
+
+def test_multiple_batches_and_cache(tmp_path):
+    model = LocalModel()
+    judge = Judge(model)
+    queue = Commission()
+    key, = queue.schedule([item("Проверка", 6)], judge, tmp_path)
+    result = wait_for_queue(queue)["states"][key]["result"]
+    assert len(model.calls) == 3 and len(model.calls[-1]["comparisons"]) == 6
+    assert result["summary"] == "Итог по всем аналогам"
+    assert len(result["decisions"]) == 6 and result["uniqueness"] == 0.05
+    restarted = Commission()
+    restarted.schedule([item("Проверка", 6)], judge, tmp_path)
+    assert restarted.snapshot()["done"] == 1 and len(model.calls) == 3
+    changed = item("Проверка", 6)
+    changed["candidates"][0]["texts"]["result"] = "Новый результат"
+    restarted.schedule([changed], judge, tmp_path)
+    assert wait_for_queue(restarted)["done"] == 1 and len(model.calls) == 6
+
+
+def test_partial_response_and_retry(tmp_path, monkeypatch):
+    model = LocalModel()
+    queue = Commission()
+    with monkeypatch.context() as patch:
+        patch.setattr(model, "json", lambda *args, **kwargs: {"summary": "Вывод", "items": []})
+        key, = queue.schedule([item("Тест")], Judge(model), tmp_path)
+        assert wait_for_queue(queue)["errors"] == 1
+        assert not list(tmp_path.glob("*.json"))
+    queue.retry(key)
+    assert wait_for_queue(queue)["done"] == 1
+
+
+def test_manual_priority_and_rebuild(tmp_path):
+    model = LocalModel()
+    queue = Commission()
+    with queue.manual():
+        queue.schedule([item("Старая заявка")], Judge(model), tmp_path)
+        keys = queue.schedule([item("Первая"), item("Вторая"), item("Срочная")], Judge(model), tmp_path)
+        queue.retry(keys[2])
+        assert not model.calls
+    assert wait_for_queue(queue)["done"] == 3
+    order = [call["query"]["name"] for call in model.calls]
+    assert "Старая заявка" not in order and order.index("Срочная") < order.index("Вторая")
+
+
+def test_review_api_startup_and_external_endpoint(tmp_path, monkeypatch):
+    model = LocalModel()
+    queue = Commission()
+    index = build_index([dict(REGISTRY[0], status="На рассмотрении"), REGISTRY[1]], fake_embed)
+    monkeypatch.setattr(web, "commission", queue)
+    monkeypatch.setattr(web, "engine", lambda: (index, fake_embed))
+    monkeypatch.setattr(web, "judge", lambda: Judge(model))
+    monkeypatch.setenv("PPU_INDEX", str(tmp_path / "index"))
+    monkeypatch.setenv("LLM_BASE_URL", model.base_url)
+    with TestClient(web.app) as client:
+        assert wait_for_queue(queue)["done"] == 1
+        row, = client.get("/api/review").json()
+        key = row["review_key"]
+        status = client.get("/api/review/status").json()
+        assert status["states"][key]["result"]["verdict"] == "repeat"
+        assert client.post(f"/api/review/{key}/judge").is_success
+        assert wait_for_queue(queue)["done"] == 1
+        assert len(model.calls) == 2
+    monkeypatch.setenv("LLM_BASE_URL", "https://example.org/v1")
+    with TestClient(web.app) as client:
+        assert "review_key" not in client.get("/api/review").json()[0]
+        assert client.get("/api/review/status").json()["total"] == 0
+        assert len(model.calls) == 2
