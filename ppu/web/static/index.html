@@ -167,8 +167,8 @@ button.small { padding: 5px 12px; font-size: 13px; }
 .conclusion { border-bottom: 1px solid var(--line); padding: 14px 20px; }
 .conclusion p { margin: 4px 0; }
 .conclusion h3 { font-size: 16px; margin: 0 0 8px; }
-button.judge { display: block; margin-top: 6px; padding: 9px 10px; font-size: 14px; min-height: 40px; }
-button.judge:hover, button.judge:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.conclusion button { min-height: 34px; }
+.conclusion button:hover, .conclusion button:focus-visible { color: var(--accent); border-color: currentColor; }
 #judge-progress { margin-top: 8px; }
 #tools { display:flex; flex-wrap:wrap; gap:12px; margin:18px 0; justify-content:space-between; }
 #lookup { max-width:420px; background:var(--panel); }
@@ -491,25 +491,22 @@ const differs = r => stateOf(r).result && stateOf(r).result.verdict !== r.verdic
 function judgeLine(r) {
   const {status, result} = stateOf(r);
   if (result) return `<div class="judge-line v-${result.verdict}">LLM: ${labels[result.verdict]} · ${Math.round(result.uniqueness * 100)}%</div>`;
-  if (status === "idle" || status === "error") {
-    const action = status === "idle" ? "Проверить LLM" : "Повторить LLM";
-    return `${status === "error" ? '<div class="sub">Ошибка проверки</div>' : ""}<button type="button" class="judge" data-judge="${esc(r.review_key)}"
-      aria-label="${action}: ${esc(r.name)}">${action}</button>`;
-  }
-  const caption = {running:"Проверяется", queued:"В очереди", empty:"Нет аналогов"};
-  return status ? `<div class="sub">LLM: ${caption[status]}</div>` : "";
+  const caption = {running:"Проверяется", queued:"В очереди", empty:"Нет аналогов", error:"Ошибка проверки"};
+  return caption[status] ? `<div class="sub">LLM: ${caption[status]}</div>` : "";
 }
 
 function conclusion(r) {
-  const {status, result} = stateOf(r);
-  if (!result && status !== "error") return "";
+  const {status, result, message} = stateOf(r);
+  const action = {idle:"Проверить LLM", error:"Повторить проверку LLM", done:"Проверить LLM заново"}[status];
+  if (!action) return "";
   return `<div class="conclusion">
     ${result ? `<h3>Заключение LLM${differs(r) ? " · оценки расходятся" : ""}</h3>
       <p>Векторы: ${labels[r.verdict]} · ${Math.round(r.uniqueness * 100)}% уникальности</p>
       <p>LLM: ${labels[result.verdict]} · ${Math.round(result.uniqueness * 100)}% уникальности</p>
       <p>${esc(result.summary)}</p>${result.uncertain ? "<p>По части аналогов недостаточно данных.</p>" : ""}`
-      : esc(stateOf(r).message)}
-    ${result ? `<button type="button" class="judge" data-judge="${esc(r.review_key)}">Проверить LLM заново</button>` : ""}
+      : message ? `<p>${esc(message)}</p>` : ""}
+    <button type="button" class="ghost small" data-judge="${esc(r.review_key)}"
+      aria-label="${action}: ${esc(r.name)}">${action}</button>
   </div>`;
 }
 
