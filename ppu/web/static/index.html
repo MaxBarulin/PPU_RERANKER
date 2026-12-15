@@ -172,7 +172,7 @@ button.judge:hover, button.judge:focus-visible { outline: 2px solid var(--accent
 #judge-progress { margin-top: 8px; }
 #tools { display:flex; flex-wrap:wrap; gap:12px; margin:18px 0; justify-content:space-between; }
 #lookup { max-width:420px; background:var(--panel); }
-#llm-filter, #order { font:inherit; color:inherit; padding:8px; border:1px solid var(--line); border-radius: 3px; background:var(--panel); }
+#order { font:inherit; color:inherit; padding:8px; border:1px solid var(--line); border-radius: 3px; background:var(--panel); }
 #queue { background:var(--panel); border:1px solid var(--line); border-radius: 3px; }
 .proposal { scroll-margin-top: 48px; overflow-wrap: anywhere; }
 .proposal + .proposal { border-top: 1px solid var(--line); }
@@ -204,7 +204,7 @@ button.judge:hover, button.judge:focus-visible { outline: 2px solid var(--accent
   .modes, #review { padding:0 12px; }
   #stats { gap: 2px 12px; }
   #tools { flex-wrap:wrap; }
-  #llm-filter, #order, #lookup { width: 100%; max-width: 100%; }
+  #order, #lookup { width: 100%; max-width: 100%; }
   .queue-head { display: none; }
   .proposal { scroll-margin-top: 0; }
   .proposal > summary { grid-template-columns: 1fr auto 14px; padding: 12px; gap: 8px; }
@@ -238,14 +238,6 @@ button.judge:hover, button.judge:focus-visible { outline: 2px solid var(--accent
   <div id="judge-progress" class="sub" role="status"></div>
   <div id="tools" hidden>
     <input type="search" id="lookup" placeholder="Поиск по названию или номеру" aria-label="Поиск по названию или номеру">
-    <select id="llm-filter" aria-label="Статус проверки LLM" hidden>
-      <option value="all">Все проверки LLM</option>
-      <option value="done">Проверено LLM</option>
-      <option value="idle">Без проверки LLM</option>
-      <option value="waiting">В очереди и в работе</option>
-      <option value="different">Оценки расходятся</option>
-      <option value="error">Ошибки проверки</option>
-    </select>
     <select id="order" aria-label="Сортировка">
       <option value="risk">Сначала низкая уникальность</option>
       <option value="unique">Сначала высокая уникальность</option>
@@ -577,15 +569,8 @@ function drawQueue() {
   for (const row of document.querySelectorAll(".proposal[open]")) {
     opened.set(row.dataset.row, [...row.querySelectorAll(".cand")].map(c => c.open));
   }
-  const mode = $("#llm-filter").value;
-  function matchesJudge(r) {
-    const status = stateOf(r).status;
-    if (mode === "different") return differs(r);
-    if (mode === "waiting") return status === "queued" || status === "running";
-    return mode === "all" || mode === status;
-  }
   const search = plain($("#lookup").value).trim().toLocaleLowerCase("ru");
-  const rows = reviews.filter(r => matchesJudge(r) && (filter === "all" || r.verdict === filter ||
+  const rows = reviews.filter(r => (filter === "all" || r.verdict === filter ||
     (filter === "uncertain" && r.uncertain)) &&
     [r.name, r.reg_no].some(x => plain(x).toLocaleLowerCase("ru").includes(search)));
   if ($("#order").value === "unique") rows.reverse();
@@ -640,7 +625,6 @@ async function loadQueue() {
     }
     $("#tools").hidden = false;
     if (reviews[0].review_key) {
-      $("#llm-filter").hidden = false;
       pollJudges();
     } else {
       $("#judge-progress").textContent = "Для проверки по кнопке нужна локальная LLM.";
@@ -667,7 +651,6 @@ $("#stats").onclick = e => {
 };
 $("#lookup").oninput = drawQueue;
 $("#order").onchange = drawQueue;
-$("#llm-filter").onchange = drawQueue;
 
 fetch("/api/info").then((r) => r.json()).then((i) => {
   llmAvailable = i.llm;
