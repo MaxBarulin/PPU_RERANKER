@@ -296,11 +296,17 @@ def test_llm_labeling_without_llm(tmp_path, monkeypatch):
     web._records_by_id.cache_clear()
 
 
-def test_llm_repeat_in_other_place_becomes_other_place(tmp_path):
+def test_llm_repeat_across_workshops(tmp_path):
     index = big_index()
     by_id = {r["id"]: r for r in index.records}
     calibrate.sample_to_dir(index, tmp_path, n_pairs=40, n_queries=60)
     calibrate.llm_label_pairs(by_id, fake_judge(), tmp_path)
     labels = calibrate.load_labels(tmp_path)
     for p in calibrate.load_pairs(tmp_path):
-        assert labels[p["pair_id"]] == ("other_place" if p["place"] == "other" else "repeat")
+        assert labels[p["pair_id"]] == "repeat"
+
+
+def test_legacy_department_labels_count_as_repeats(tmp_path):
+    calibrate.save_label("a~b", "other_place", tmp_path, by="llm")
+    assert calibrate.load_labels(tmp_path) == {"a~b": "repeat"}
+    assert calibrate.load_label_meta(tmp_path)["a~b"]["by"] == "llm"

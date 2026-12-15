@@ -36,17 +36,16 @@ from .search import dense_scores, place_relation
 CALIB_DIR = Path("data/calib")
 BINS = (0.55, 0.60, 0.65, 0.70, 0.75, 0.80, 0.85, 0.90, 1.01)
 NEIGHBOURS = 5
-# Разметка: код -> подпись. Повтор и другое подразделение - «та же идея»
+# Разметка: код -> подпись.
 LABELS = {
     "repeat": "повтор",
-    "other_place": "то же, другое подразделение",
     "alternative": "та же проблема, другое решение",
     "similar": "похоже",
     "different": "не связаны",
 }
-SAME_IDEA = ("repeat", "other_place")
+SAME_IDEA = ("repeat",)
 # Код ответа LLM-судьи -> метка разметки
-LLM_LABELS = {"dup": "repeat", "place": "other_place", "alt": "alternative",
+LLM_LABELS = {"dup": "repeat", "place": "repeat", "alt": "alternative",
               "sim": "similar", "diff": "different", "unclear": "unclear"}
 _labels_lock = threading.Lock()
 
@@ -160,6 +159,8 @@ def load_label_meta(calib_dir: Path = CALIB_DIR) -> dict[str, dict]:
         with path.open(encoding="utf-8") as f:
             for line in f:
                 row = json.loads(line)
+                if row.get("label") == "other_place":
+                    row["label"] = "repeat"
                 if row.get("label"):
                     rows[row["pair_id"]] = row
                 else:
@@ -230,9 +231,6 @@ def llm_label_pairs(records_by_id: dict[str, dict], judge, calib_dir: Path = CAL
             v = verdicts.get(p["b"])
             if v:
                 label = LLM_LABELS[v["code"]]
-                # как при проверке ППУ: цех/участок из текста надёжнее - LLM могла не заметить номер
-                if label == "repeat" and p.get("place") == "other":
-                    label = "other_place"
                 save_label(p["pair_id"], label, calib_dir, by="llm", why=v["why"])
                 counts[label] += 1
             else:
@@ -318,7 +316,7 @@ def fit(rows: list[dict], base: Calibration = DEFAULT_CALIBRATION,
 
 
 def _confusion(rows, cal: Calibration) -> list[str]:
-    pred_names = ("repeat", "other_place", "alternative", "similar", "far")
+    pred_names = ("repeat", "alternative", "similar", "far")
     lines = [f"  {'разметка':12} " + " ".join(f"{p[:9]:>10}" for p in pred_names) + "      n"]
     for lab in LABELS:
         rs = [r for r in rows if r["label"] == lab]

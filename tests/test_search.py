@@ -113,14 +113,14 @@ def test_assess_alternative_same_problem_other_solution():
     assert res["verdict"] == "alternative"
 
 
-def test_assess_other_place():
+def test_assess_repeat_across_workshops():
     from ppu.assess import assess
 
     index = build_index(REGISTRY, fake_embed)
     res = assess(index, make_query("Улучшение культуры производства. Цех 29"), fake_embed)
     top = res["candidates"][0]
-    assert top["id"] == "4" and top["relation"] == "other_place"
-    assert res["verdict"] == "other_place"
+    assert top["id"] == "4" and top["relation"] == "repeat"
+    assert res["verdict"] == "repeat"
 
 
 def test_results_are_json_serializable():
@@ -203,3 +203,16 @@ def test_review_legacy_index_and_single_pending(tmp_path):
     item, = prepare_review(loaded)["items"]
     assert item["candidates"] == []
     assert item["verdict"] == "unique"
+
+
+def test_cached_department_match_is_shown_as_repeat(tmp_path):
+    from ppu.review import prepare_review
+
+    index = build_index([dict(REGISTRY[0], status="На рассмотрении"), REGISTRY[1]], fake_embed)
+    item, = prepare_review(index)["items"]
+    item["verdict"] = item["candidates"][0]["relation"] = "other_place"
+    item["uniqueness"] = 0.14
+    save_index(index, tmp_path)
+    loaded, = prepare_review(load_index(tmp_path))["items"]
+    assert loaded["verdict"] == loaded["candidates"][0]["relation"] == "repeat"
+    assert loaded["uniqueness"] == 0.14

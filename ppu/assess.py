@@ -5,7 +5,7 @@
     python -m ppu.assess --id row2
 
 Кандидаты из гибридного поиска раскладываем по векторной близости (dense)
-на «повтор / другое подразделение / альтернатива / похоже / далеко».
+на «повтор / альтернатива / похоже / далеко».
 
 Почему не реранкер: на синтетике (ppu.evaluate) bge-reranker-v2-m3 мерил
 «про ту же тему», а не «та же идея» - новые ППУ получали у него такие же
@@ -31,7 +31,7 @@ from .search import make_query, search
 
 @dataclass(frozen=True)
 class Thresholds:
-    same: float      # ≥ - та же идея (повтор или тиражирование)
+    same: float      # ≥ - та же идея (повтор)
     similar: float   # ≥ - похожее, стоит посмотреть
     gray_lo: float   # [gray_lo, gray_hi) - уверенности нет, нужен LLM
     gray_hi: float
@@ -92,26 +92,24 @@ def active_calibration() -> Calibration:
 
 RELATION_TEXT = {
     "repeat": "повтор",
-    "other_place": "другое подразделение",
     "alternative": "та же проблема, другое решение",
     "similar": "похоже",
     "far": "далеко",
 }
 VERDICT_TEXT = {
     "repeat": "Такое ППУ уже было",
-    "other_place": "Такая идея уже была в другом подразделении (тиражирование)",
     "alternative": "Эта проблема уже поднималась, но с другим решением",
     "similar": "Есть похожие ППУ - стоит сравнить",
     "unique": "Похожих ППУ не найдено",
 }
-VERDICT_ORDER = ("repeat", "other_place", "alternative", "similar")
+VERDICT_ORDER = ("repeat", "alternative", "similar")
 # Уникальность после LLM: по самой близкой связи среди проверенных кандидатов
 # Подписи, которые сервис сам добавляет в полный текст («Проблема: …», «Решение: …»),
 # и слова, которые есть в большой доле записей, - не показываем как «общие слова»
 SERVICE_WORDS = {"проблема", "решение"}
 COMMON_SHARE = 0.25
 TOPIC_WORDS = 3  # сколько ключевых слов запроса показывать со счётчиком по всей базе
-LLM_UNIQUENESS = {"repeat": 0.05, "other_place": 0.1, "alternative": 0.4, "similar": 0.65, "far": 1.0}
+LLM_UNIQUENESS = {"repeat": 0.05, "alternative": 0.4, "similar": 0.65, "far": 1.0}
 
 
 def _thresholds(cand: dict, cal: Calibration) -> Thresholds:
@@ -119,7 +117,7 @@ def _thresholds(cand: dict, cal: Calibration) -> Thresholds:
 
 
 def relation(cand: dict, cal: Calibration = DEFAULT_CALIBRATION) -> str:
-    """Связь кандидата по векторам: нужны dense, cos, completeness, place."""
+    """Связь кандидата по векторам: нужны dense, cos, completeness."""
     t, score, cos = _thresholds(cand, cal), cand["dense"], cand["cos"]
     # раньше порога similar: при другом решении общая близость бывает ниже него
     if "problem" in cos and "solution" in cos and score >= cal.alt_dense_min \
@@ -128,7 +126,7 @@ def relation(cand: dict, cal: Calibration = DEFAULT_CALIBRATION) -> str:
     if score < t.similar:
         return "far"
     if score >= t.same:
-        return "other_place" if cand["place"] == "other" else "repeat"
+        return "repeat"
     return "similar"
 
 
@@ -156,9 +154,7 @@ def _apply_judge(res: dict, query: dict, judge, by_id: dict) -> None:
         if not v:
             continue
         c["relation_vectors"] = c["relation"]
-        # место по извлечённым сущностям надёжнее: LLM могла не заметить номер цеха
-        c["relation"] = "other_place" if v["relation"] == "repeat" and c["place"] == "other" \
-            else v["relation"]
+        c["relation"] = v["relation"]
         c["llm"] = {"code": v["code"], "why": v["why"]}
         c["uncertain"] = v["code"] == "unclear"
         judged.append(c)
@@ -195,7 +191,7 @@ def assess(index: Index, query: dict, embed: EmbedFn | None, top_k: int | None =
         t = _thresholds(c, cal)
         c["uncertain"] = t.gray_lo <= c["dense"] < t.gray_hi \
             or (c["relation"] == "far" and c["dense"] >= t.similar - NEAR_MISS)
-        c["sure_same"] = c["relation"] in ("repeat", "other_place") and c["dense"] >= t.gray_hi
+        c["sure_same"] = c["relation"] == "repeat" and c["dense"] >= t.gray_hi
     cands.sort(key=lambda c: (c["score"], c["dense"]), reverse=True)
 
     # какие редкие слова запроса есть в записи - чтобы было видно, почему она найдена

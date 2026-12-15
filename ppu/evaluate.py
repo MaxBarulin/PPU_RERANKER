@@ -39,8 +39,7 @@ SAME_IDEA = ("duplicate", "other_place")
 LABELS = ("duplicate", "other_place", "alternative", "related", "novel")
 VERDICTS = VERDICT_ORDER + ("unique",)
 # Какой вердикт считаем правильным для каждого типа связи
-SAME_IDEA_VERDICTS = ("repeat", "other_place")
-EXPECTED = {"duplicate": "repeat", "other_place": "other_place", "alternative": "alternative",
+EXPECTED = {"duplicate": "repeat", "other_place": "repeat", "alternative": "alternative",
             "related": "similar", "novel": "unique"}
 
 
@@ -113,19 +112,18 @@ def _verdict_matrix(by_label: dict, key: str, title: str) -> list[str]:
             llm = np.mean([r["needs_llm"] for r in rs])
             lines.append(f"  {label:12} {compl:10} " + " ".join(cells) + f" {llm:10.2f}")
     same = [r for l in SAME_IDEA for r in by_label[l]]
-    as_same = lambda rs: np.mean([r[key] in SAME_IDEA_VERDICTS for r in rs]) if rs else float("nan")
+    as_same = lambda rs: np.mean([r[key] == "repeat" for r in rs]) if rs else float("nan")
     by_compl = {c: [r for r in same if r["target_completeness"] == c] for c in ("full", "name_only")}
     exact = np.mean([r[key] == EXPECTED[r["label"]] for rs in by_label.values() for r in rs])
     lines += [
         "",
-        "  «Та же идея» (дубль или другое подразделение):",
-        f"    опознана как повтор/тиражирование: {as_same(same):.2f}  "
+        "  «Та же идея»:",
+        f"    опознана как повтор: {as_same(same):.2f}  "
         f"(с описанием: {as_same(by_compl['full']):.2f}, только название: {as_same(by_compl['name_only']):.2f})",
         f"    не пропущена (вердикт не «уникально»): {np.mean([r[key] != 'unique' for r in same]):.2f}",
         f"  Новые ППУ: названы уникальными {np.mean([r[key] == 'unique' for r in by_label['novel']]):.2f}, "
         f"ошибочно повтором {as_same(by_label['novel']):.2f}",
         f"  Точный вердикт по всем типам: {exact:.2f}",
-        "  (повтор и тиражирование не различаются, если в найденном ППУ место не указано)",
     ]
     return lines
 

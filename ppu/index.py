@@ -115,6 +115,14 @@ def load_index(index_dir: str | Path) -> Index:
     meta = json.loads((src / "meta.json").read_text(encoding="utf-8"))
     review_path = src / "review.json"
     review = json.loads(review_path.read_text(encoding="utf-8")) if review_path.exists() else None
+    # В готовых обзорах прежнего формата меняется только категория, оценки уже рассчитаны.
+    if review:
+        for item in review["items"]:
+            if item["verdict"] == "other_place":
+                item["verdict"] = "repeat"
+            for candidate in item["candidates"]:
+                if candidate["relation"] == "other_place":
+                    candidate["relation"] = "repeat"
     return Index(records, vectors, masks, BM25([r["lemmas"] for r in records]), meta, review)
 
 

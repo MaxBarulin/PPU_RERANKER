@@ -58,12 +58,13 @@ def test_assess_with_judge_overrides_vectors():
     assert res["uniqueness"] == 0.05 and not res["needs_llm"]
 
 
-def test_judge_dup_with_other_place_becomes_other_place():
+def test_judge_repeat_across_workshops():
     index = build_index(REGISTRY, fake_embed)
     llm = FakeLLM({"items": [{"id": "4", "v": "dup"}]})
     res = assess(index, make_query("Улучшение культуры производства. Цех 29"), fake_embed,
                  judge=Judge(llm), force_judge=True)
-    assert res["candidates"][0]["relation"] == "other_place"
+    assert res["candidates"][0]["relation"] == "repeat"
+    assert res["uniqueness"] == 0.05
 
 
 def test_judge_not_called_when_vectors_are_sure():
