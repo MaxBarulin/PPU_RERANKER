@@ -200,3 +200,44 @@ def test_resume_after_failed_analog_and_summary(tmp_path):
     assert len(result["decisions"]) == 32
     assert calls == ([f"[П{i}]" for i in range(1, 18)] +
                      [f"[П{i}]" for i in range(17, 33)] + ["summary", "summary"])
+
+
+def test_resume_29_of_32_with_numbered_rating(tmp_path):
+    from ppu.commission import RETRY_RULES
+
+    class StuckModel(LocalModel):
+        def json(self, system, user, **kwargs):
+            body = json.loads(user)
+            if body.get("candidate", {}).get("id") == "[П30]":
+                self.calls.append(body)
+                if system == RETRY_RULES:
+                    return {"v": 2, "why": "Предложен другой способ крепления"}
+                return {"v": "не повтор", "why": "Другое крепление"}
+            return super().json(system, user, **kwargs)
+
+    model = StuckModel()
+    judge = Judge(model)
+    items = [item("Проверка", 32)]
+    key, = Commission().prepare(items, judge, tmp_path)
+    saved = {f"sql:{i}": {"relation": "far", "code": "diff", "why": "Разные задачи"}
+             for i in range(29)}
+    (tmp_path / (key + ".json")).write_text(json.dumps({"partial": saved}), encoding="utf-8")
+    queue = Commission()
+    queue.prepare(items, judge, tmp_path)
+    queue.enqueue(key)
+    result = wait_for_queue(queue)["states"][key]["result"]
+    assert [c["candidate"]["id"] for c in model.calls[:-1]] == ["[П30]", "[П30]", "[П31]", "[П32]"]
+    assert len(model.calls[-1]["comparisons"]) == 32
+    assert result["decisions"]["sql:29"]["code"] == "alt"
+    assert all(result["decisions"][k] == v for k, v in saved.items())
+
+
+def test_ratings_are_unambiguous():
+    from ppu.commission import rating_code
+    assert rating_code("  «ДРУГОЕ   решение». ") == "alt"
+    assert rating_code("Similar") == "sim"
+    assert rating_code("dup") == "dup"
+    assert rating_code(1) is None
+    assert rating_code(True, numbered=True) is None
+    assert rating_code("не повтор") is None
+    assert rating_code("повтор или другое решение") is None
