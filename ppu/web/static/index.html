@@ -491,27 +491,38 @@ const differs = r => stateOf(r).result && stateOf(r).result.verdict !== r.verdic
 function judgeLine(r) {
   const {status, result} = stateOf(r);
   if (result) return `<div class="judge-line v-${result.verdict}">LLM: ${labels[result.verdict]} · ${Math.round(result.uniqueness * 100)}%</div>`;
-  const caption = {running:"Проверяется", queued:"В очереди", empty:"Нет аналогов", error:"Ошибка проверки"};
-  return caption[status] ? `<div class="sub">LLM: ${caption[status]}</div>` : "";
+  const caption = {running:"Проверка", queued:"В очереди", empty:"Нет аналогов", error:"Ошибка", paused:"Приостановлено"};
+  if (!caption[status]) return "";
+  const count = Object.keys(stateOf(r).partial || {}).length;
+  const progress = status === "empty" ? "" : ` · проверено ${count} из ${r.candidates.length}`;
+  return `<div class="sub">LLM: ${caption[status]}${progress}</div>`;
 }
 
 function conclusion(r) {
-  const {status, result, message} = stateOf(r);
-  const action = {idle:"Проверить LLM", error:"Повторить проверку LLM", done:"Проверить LLM заново"}[status];
-  if (!action) return "";
+  const {status, result, message, partial} = stateOf(r);
+  const count = Object.keys(partial || {}).length;
+  const next = r.candidates[count];
+  const resume = !next ? "Повторить заключение" : count ? "Продолжить проверку" : "Повторить проверку LLM";
+  const action = {idle:"Проверить LLM", error:resume, paused:resume, done:"Проверить LLM заново"}[status];
+  if (!action && status !== "running") return "";
+  const step = next
+    ? `Аналог ${count + 1} из ${r.candidates.length} · ${next.reg_no == null ? "Без номера" : "№ " + esc(next.reg_no)} · ${esc(next.name)}`
+    : "Итоговое заключение";
   return `<div class="conclusion">
+    ${partial ? `<div role="status">${step}</div>` : ""}
     ${result ? `<h3>Заключение LLM${differs(r) ? " · оценки расходятся" : ""}</h3>
       <p>Векторы: ${labels[r.verdict]} · ${Math.round(r.uniqueness * 100)}% уникальности</p>
       <p>LLM: ${labels[result.verdict]} · ${Math.round(result.uniqueness * 100)}% уникальности</p>
       <p>${esc(result.summary)}</p>${result.uncertain ? "<p>По части аналогов недостаточно данных.</p>" : ""}`
       : message ? `<p>${esc(message)}</p>` : ""}
-    <button type="button" class="ghost small" data-judge="${esc(r.review_key)}"
-      aria-label="${action}: ${esc(r.name)}">${action}</button>
+    ${action ? `<button type="button" class="ghost small" data-judge="${esc(r.review_key)}"
+      aria-label="${action}: ${esc(r.name)}">${action}</button>` : ""}
   </div>`;
 }
 
 function analog(r, c) {
-  const decision = stateOf(r).result?.decisions[c.id];
+  const state = stateOf(r);
+  const decision = state.result?.decisions[c.id] || state.partial?.[c.id];
   if (!decision) return candidate(c);
   return candidate({...c, llm: decision, relation_vectors: c.relation,
     relation: decision.relation, uncertain: decision.code === "unclear"});
@@ -542,7 +553,8 @@ async function pollJudges() {
     $("#judge-progress").textContent = "Нет связи с сервером. Повторяем запрос.";
     revision = -1;
   }
-  pollTimer = setTimeout(pollJudges, 5000);
+  const active = Object.values(judgeStates).some(s => s.status === "running" || s.status === "queued");
+  pollTimer = setTimeout(pollJudges, active ? 1000 : 5000);
 }
 
 $("#queue").addEventListener("click", async event => {
@@ -593,7 +605,6 @@ function drawQueue() {
       <div class="compare">
         <div class="details">${body || "<p>Только наименование</p>"}</div>
         <div><h3>${r.verdict === "unique" ? "Ближайшие по поиску" : "Похожие ППУ · " + r.close}</h3>
-        ${r.close > r.candidates.length ? `<p class="sub">Показано ${r.candidates.length} из ${r.close}</p>` : ""}
         ${r.candidates.map(c => analog(r, c)).join("") || "Других записей нет"}</div>
       </div></details>`;
   }).join("") : '<div class="empty">По этим условиям заявок нет</div>';

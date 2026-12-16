@@ -80,3 +80,12 @@ def test_extra_body_merges_with_no_thinking(monkeypatch):
     monkeypatch.setenv("LLM_EXTRA_BODY", "{битый json")
     with pytest.raises(ValueError, match="не JSON"):
         LLM(ep)
+
+
+def test_incomplete_json_at_length_limit_has_public_reason(monkeypatch):
+    from ppu.llm import LLMRequestError
+
+    llm = make_llm(monkeypatch, FakeStream(['{"why":"secret'], finish="length"))
+    with pytest.raises(LLMRequestError) as err:
+        llm.json("sys", "user", max_tokens=8192)
+    assert "8192" in err.value.public and "secret" not in err.value.public

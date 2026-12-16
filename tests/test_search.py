@@ -216,3 +216,16 @@ def test_cached_department_match_is_shown_as_repeat(tmp_path):
     loaded, = prepare_review(load_index(tmp_path))["items"]
     assert loaded["verdict"] == loaded["candidates"][0]["relation"] == "repeat"
     assert loaded["uniqueness"] == 0.14
+
+
+def test_review_recovers_all_32_matches_from_truncated_cache():
+    from ppu.review import prepare_review
+
+    records = [dict(REGISTRY[0], id=str(i), status="Реализовано") for i in range(33)]
+    records[0]["status"] = "На рассмотрении"
+    index = build_index(records, fake_embed)
+    row, = prepare_review(index)["items"]
+    assert row["close"] == 32
+    row["candidates"] = row["candidates"][:20]
+    restored, = prepare_review(index)["items"]
+    assert {c["id"] for c in restored["candidates"]} == {str(i) for i in range(1, 33)}

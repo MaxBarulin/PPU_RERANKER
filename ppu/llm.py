@@ -34,6 +34,14 @@ class LLMError(Exception):
     """Ошибка с текстом, который можно показать пользователю."""
 
 
+class LLMRequestError(LLMError):
+    """Краткая причина для комиссии без URL, настроек и фрагментов ответа."""
+
+    def __init__(self, detail, public):
+        super().__init__(detail)
+        self.public = public
+
+
 class LLMCancelled(LLMError):
     pass
 
@@ -147,22 +155,30 @@ class LLM:
             try:
                 content, finish = self._complete(system, user, temperature, max_tokens, token)
             except openai.APIConnectionError as e:
-                raise LLMError(f"Нет связи с LLM ({self.base_url}): {e}") from e
+                reason = "Истекло время ожидания LLM" if isinstance(e, openai.APITimeoutError) else "Нет связи с LLM"
+                raise LLMRequestError(f"Нет связи с LLM ({self.base_url}): {e}", reason) from e
             except openai.APIStatusError as e:
-                raise LLMError(f"LLM ответила ошибкой {e.status_code}: {e.message}") from e
+                reason = f"Сервер LLM вернул HTTP {e.status_code}"
+                if "context" in str(e.message).lower():
+                    reason += " - проверьте размер контекста"
+                raise LLMRequestError(f"LLM ответила ошибкой {e.status_code}: {e.message}", reason) from e
             if not content.strip() and finish == "length":
                 # переспрашивать бесполезно: лимит уходит на рассуждения
-                raise LLMError(
+                raise LLMRequestError(
                     f"Модель не успела ответить: все {max_tokens} токенов ушли на рассуждения. "
                     f"Сервер LLM не выключил их по запросу (отправлено: "
                     f"{json.dumps(self.extra_body, ensure_ascii=False)}). Выключите рассуждения "
                     "на самом сервере (llama-server: --reasoning off; vLLM: проверьте, что шаблон "
                     "Qwen понимает enable_thinking) или поднимите PPU_LLM_MAX_TOKENS в .env, "
-                    "например до 4000.")
+                    "например до 4000.", f"Достигнут лимит {max_tokens} токенов без текста ответа")
             try:
                 return parse_json(content)
             except (ValueError, json.JSONDecodeError) as e:
+                if finish == "length":
+                    reason = f"Ответ LLM обрезан по лимиту длины (запрошено до {max_tokens} токенов)"
+                    raise LLMRequestError(reason, reason) from e
                 last_error = e
         if not content.strip():
             raise LLMError("Модель вернула пустой ответ") from last_error
-        raise LLMError(f"Модель ответила не в формате JSON: {content[:200]!r}") from last_error
+        raise LLMRequestError(f"Модель ответила не в формате JSON: {content[:200]!r}",
+                              "LLM вернула некорректный JSON") from last_error

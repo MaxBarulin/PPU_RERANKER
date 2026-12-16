@@ -7,7 +7,9 @@ from .index import Index
 
 def prepare_review(index: Index, progress=None) -> dict:
     cal = active_calibration()
-    if index.review is not None and index.review["thresholds"] == asdict(cal):
+    # Старые обзоры могли хранить только первые 20 из найденных аналогов.
+    if (index.review is not None and index.review["thresholds"] == asdict(cal)
+            and all(r["close"] <= len(r["candidates"]) for r in index.review["items"])):
         return index.review
 
     pending = [i for i, r in enumerate(index.records)
@@ -16,10 +18,6 @@ def prepare_review(index: Index, progress=None) -> dict:
     for done, i in enumerate(pending, 1):
         rec = index.records[i]
         result = assess(index, rec, None, query_index=i, exclude_ids=(rec["id"],), cal=cal)
-        # В обзор попадают лучшие совпадения и обязательно пример решающей связи.
-        candidates = result["candidates"][:20]
-        if result["verdict"] != "unique" and not any(c["relation"] == result["verdict"] for c in candidates):
-            candidates[-1] = next(c for c in result["candidates"] if c["relation"] == result["verdict"])
         items.append({
             "reg_no": rec.get("reg_no"),
             "date": rec.get("date_submitted"),
@@ -29,7 +27,7 @@ def prepare_review(index: Index, progress=None) -> dict:
             "uniqueness": result["uniqueness"],
             "uncertain": result["needs_llm"],
             "close": result["topic"]["close"],
-            "candidates": candidates,
+            "candidates": result["candidates"],
         })
         if progress:
             progress(stage="Проверка ППУ на рассмотрении", done=done, total=len(pending))
